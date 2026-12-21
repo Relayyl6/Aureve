@@ -1,0 +1,29 @@
+{
+  "_status": "SUGGESTED. Sampled from the supplied logo and brand-direction screenshots; awaiting client approval of a brand guide.",
+  "colour": {
+    "burgundy-950": "#2A000A",
+    "burgundy-800": "#4A0E1E",
+    "burgundy-700": "#58222D",
+    "burgundy-600": "#7A1F36",
+    "gold-400": "#D9A566",
+    "gold-300": "#E3C27A",
+    "gold-700": "#8A6A2A",
+    "purple-700": "#5B2A86",
+    "ivory-50": "#FAF7F2",
+    "white": "#FFFFFF",
+    "stage-neutral-light": "#E9E5DF",
+    "stage-neutral-dark": "#1B1A19"
+  },
+  "sampled": {
+    "logo_background": "#2E000A (range #2A000A-#34000C)",
+    "logo_gold_midtone": "#DDA86F (highlights #F4C285, shadows #C28B54)",
+    "business_card_burgundy": "#58222D (p20 #4E1822, p80 #682E38)",
+    "flowing_pattern_background": "#2D0506",
+    "arch_pattern_background": "#4D242D"
+  },
+  "contrast_rules": {
+    "gold_on_white": "fails (2.4:1): decoration only",
+    "gold_300_on_burgundy_800": "8.9:1 passes: preferred for small gold text",
+    "burgundy_800_on_ivory": "14.3:1 passes"
+  }
+}

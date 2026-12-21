@@ -1,0 +1,38 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# next.js & cloudflare
+.next/
+.open-next/
+.wrangler/
+out/
+build/
+
+# env
+.env
+.env.local
+.env.*.local
+
+# local db & test outputs
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+coverage/
+playwright-report/
+test-results/
+
+# large pipeline source inputs (manifests are committed)
+assets-src/**/*.blend
+assets-src/**/*.stl
+assets-src/**/*.fbx
+assets-src/**/*.obj
+assets-src/**/*.png
+assets-src/**/*.jpg
+assets-src/**/*.exr
+assets-src/**/*.hdr
+
+# OS
+.DS_Store
+Thumbs.db

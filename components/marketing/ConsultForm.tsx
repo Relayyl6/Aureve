@@ -1,0 +1,1173 @@
+"use client";
+
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Expand,
+  Image as ImageIcon,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { WhatsAppButton } from "@/components/marketing/WhatsAppButton";
+import { copy } from "@/lib/copy";
+import { siteConfig } from "@/lib/site-config";
+import type { DesignState } from "@/lib/configurator/schema";
+import {
+  CUSTOMER_PREFERENCE_OPTIONS,
+  countDesignItems,
+  toggleCustomerPreference,
+  useActiveDesignState,
+  useBespokeRoomBrief,
+  useCustomArtUrl,
+  useCustomerPreferences,
+  useDesignBriefNotes,
+  useFullRoomSnapshots,
+  type RoomSnapshot,
+} from "@/lib/design-session";
+import {
+  GALLERY_PREFERENCE_THEMES,
+  getPreferenceTheme,
+} from "@/lib/gallery/theme-collections";
+import { PHASE_1_THEMES } from "@/lib/rooms/living-01";
+import {
+  FINISH_SWATCHES,
+  ROOM_SLOT_CATALOG,
+  SURFACE_MATERIAL_OPTIONS,
+  getRoomPack,
+  type SurfaceMaterialOption,
+} from "@/lib/rooms/room-registry";
+
+export type AttachedDesignSummary = {
+  id: string;
+  themeLabel?: string;
+};
+
+type ConsultFormProps = {
+  design?: AttachedDesignSummary | null;
+  whatsappE164?: string | null;
+  fromStudio?: boolean;
+};
+
+type LightboxItem = {
+  id: string;
+  label: string;
+  caption: string;
+  src: string;
+};
+
+type HighlightRow = {
+  key: string;
+  label: string;
+  value: string;
+  swatchHex?: string;
+};
+
+const DEFAULT_VISIBLE_SNAPSHOTS = 8;
+
+// Module-level curated lookup maps derived from room-registry for human-readable brief summaries
+const ITEM_LABEL_BY_ID = new Map<string, string>();
+for (const options of Object.values(ROOM_SLOT_CATALOG)) {
+  for (const opt of options) {
+    if (!ITEM_LABEL_BY_ID.has(opt.itemId)) {
+      ITEM_LABEL_BY_ID.set(opt.itemId, opt.label);
+    }
+  }
+}
+
+const SURFACE_OPTION_BY_COMPOSITE = new Map<string, SurfaceMaterialOption>();
+const MATERIAL_LABEL_BY_ID = new Map<string, string>();
+const FINISH_NAME_BY_HEX = new Map<string, string>();
+
+for (const [surfaceId, options] of Object.entries(SURFACE_MATERIAL_OPTIONS)) {
+  for (const opt of options) {
+    SURFACE_OPTION_BY_COMPOSITE.set(`${surfaceId}:${opt.materialId}`, opt);
+    if (!MATERIAL_LABEL_BY_ID.has(opt.materialId)) {
+      MATERIAL_LABEL_BY_ID.set(opt.materialId, opt.label);
+    }
+    for (const swatch of opt.swatches) {
+      const hexKey = swatch.hex.toLowerCase();
+      if (!FINISH_NAME_BY_HEX.has(hexKey)) {
+        FINISH_NAME_BY_HEX.set(hexKey, swatch.name);
+      }
+    }
+  }
+}
+
+for (const swatch of FINISH_SWATCHES) {
+  FINISH_NAME_BY_HEX.set(swatch.hex.toLowerCase(), swatch.name);
+}
+
+function humanizeId(raw: string): string {
+  const cleaned = raw
+    .replace(/\s*\[PLACEHOLDER\]\s*/gi, "")
+    .replace(/^(mat|itm)_/i, "")
+    .replace(/^(shared|k|b|d)_/i, "")
+    .trim();
+  if (!cleaned) return "";
+  return cleaned
+    .split(/[_\-]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
+function resolveBriefTheme(themeId: string): {
+  name: string;
+  accentHex: string;
+  secondaryHex?: string;
+  washHex: string;
+} {
+  const normalized = themeId.trim().toLowerCase();
+  const pref = GALLERY_PREFERENCE_THEMES.find((t) => t.id === normalized);
+  if (pref) {
+    return {
+      name: pref.name,
+      accentHex: pref.accentHex,
+      secondaryHex: pref.secondaryHex,
+      washHex: pref.washHex,
+    };
+  }
+  const phase1 = PHASE_1_THEMES.find((t) => t.id === normalized);
+  if (phase1) {
+    return {
+      name: phase1.name,
+      accentHex: phase1.accentHex,
+      washHex: phase1.washHex,
+    };
+  }
+  const fallback = getPreferenceTheme(themeId);
+  return {
+    name: fallback.name,
+    accentHex: fallback.accentHex,
+    secondaryHex: fallback.secondaryHex,
+    washHex: fallback.washHex,
+  };
+}
+
+function describeSurface(
+  surfaceId: string,
+  choice: { materialId: string; tint?: string } | undefined,
+): { text: string; swatchHex?: string } | null {
+  if (!choice) return null;
+  const opt = SURFACE_OPTION_BY_COMPOSITE.get(`${surfaceId}:${choice.materialId}`);
+  const matLabel =
+    opt?.label ?? MATERIAL_LABEL_BY_ID.get(choice.materialId) ?? humanizeId(choice.materialId);
+  const tintHex = choice.tint;
+  const finishName = tintHex
+    ? (opt?.swatches.find((s) => s.hex.toLowerCase() === tintHex.toLowerCase())?.name ??
+      FINISH_NAME_BY_HEX.get(tintHex.toLowerCase()) ??
+      null)
+    : null;
+  return {
+    text: finishName ? `${matLabel} · ${finishName}` : matLabel,
+    swatchHex: tintHex,
+  };
+}
+
+function describeSlot(
+  choice: { itemId: string | null; tint?: string } | undefined,
+): { text: string; swatchHex?: string } | null {
+  if (!choice || !choice.itemId) return null;
+  const itemLabel = ITEM_LABEL_BY_ID.get(choice.itemId) ?? humanizeId(choice.itemId);
+  const tintHex = choice.tint;
+  const finishName = tintHex ? (FINISH_NAME_BY_HEX.get(tintHex.toLowerCase()) ?? null) : null;
+  return {
+    text: finishName ? `${itemLabel} · ${finishName}` : itemLabel,
+    swatchHex: tintHex,
+  };
+}
+
+function buildDesignHighlights(state: DesignState): HighlightRow[] {
+  const rows: HighlightRow[] = [];
+
+  const wall = describeSurface("wall_main", state.surfaces.wall_main);
+  if (wall) rows.push({ key: "wall_main", label: "Wall", value: wall.text, swatchHex: wall.swatchHex });
+
+  const feature = describeSurface("wall_feature", state.surfaces.wall_feature);
+  if (feature) {
+    rows.push({
+      key: "wall_feature",
+      label: "Feature Wall",
+      value: feature.text,
+      swatchHex: feature.swatchHex,
+    });
+  }
+
+  const floor = describeSurface("floor", state.surfaces.floor);
+  if (floor) {
+    rows.push({ key: "floor", label: "Floor", value: floor.text, swatchHex: floor.swatchHex });
+  }
+
+  const primarySlotCandidates: Array<{ id: string; label: string }> = [
+    { id: "sofa_main", label: "Main Seating" },
+    { id: "bed_main", label: "Bed" },
+    { id: "dining_table", label: "Dining Table" },
+    { id: "island", label: "Kitchen Island" },
+  ];
+  for (const candidate of primarySlotCandidates) {
+    const desc = describeSlot(state.slots[candidate.id]);
+    if (desc) {
+      rows.push({
+        key: candidate.id,
+        label: candidate.label,
+        value: desc.text,
+        swatchHex: desc.swatchHex,
+      });
+      break;
+    }
+  }
+
+  const rug = describeSlot(state.slots.rug);
+  if (rug) {
+    rows.push({ key: "rug", label: "Rug", value: rug.text, swatchHex: rug.swatchHex });
+  } else {
+    const secondaryCandidates: Array<{ id: string; label: string }> = [
+      { id: "curtain_drape", label: "Drapery" },
+      { id: "dining_chairs", label: "Dining Seating" },
+      { id: "cabinetry", label: "Cabinetry" },
+    ];
+    for (const candidate of secondaryCandidates) {
+      const desc = describeSlot(state.slots[candidate.id]);
+      if (desc) {
+        rows.push({
+          key: candidate.id,
+          label: candidate.label,
+          value: desc.text,
+          swatchHex: desc.swatchHex,
+        });
+        break;
+      }
+    }
+  }
+
+  return rows;
+}
+
+const SNAPSHOT_CATEGORY_LABELS: Record<NonNullable<RoomSnapshot["category"]>, string> = {
+  key: "Key views",
+  orbit: "Orbit",
+  overview: "Overview",
+  detail: "Details",
+  custom: "Custom",
+};
+
+function classifySnapshotCategory(snap: RoomSnapshot): string {
+  if (snap.category) {
+    return SNAPSHOT_CATEGORY_LABELS[snap.category];
+  }
+  const haystack = `${snap.viewpointId} ${snap.label}`.toLowerCase();
+  if (haystack.includes("orbit")) return "Orbit";
+  if (haystack.includes("detail") || haystack.includes("close") || haystack.includes("focus")) {
+    return "Details";
+  }
+  if (
+    haystack.includes("elevated") ||
+    haystack.includes("top") ||
+    haystack.includes("plan") ||
+    haystack.includes("overview")
+  ) {
+    return "Overview";
+  }
+  return "Key views";
+}
+
+function buildSnapshotCategorySummary(snapshots: RoomSnapshot[]): string {
+  if (snapshots.length === 0) return "";
+  const counts = new Map<string, number>();
+  for (const snap of snapshots) {
+    const cat = classifySnapshotCategory(snap);
+    counts.set(cat, (counts.get(cat) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([category, count]) => `${count} ${category.toLowerCase()}`)
+    .join(" · ");
+}
+
+/**
+ * Architectural minimalist consultation brief & enquiry form for Auréve Studio.
+ * Pairs a left-hand live 3D Studio Design Brief (with 40+ view contact sheet & lightbox)
+ * and studio manifesto alongside a right-hand bracket-label enquiry form.
+ */
+export function ConsultForm({
+  design = null,
+  whatsappE164,
+  fromStudio = false,
+}: ConsultFormProps) {
+  const activeDesign = useActiveDesignState();
+  const snapshots = useFullRoomSnapshots();
+  const customArtUrl = useCustomArtUrl();
+  const briefNotes = useDesignBriefNotes();
+  const selectedPreferences = useCustomerPreferences();
+  const roomBrief = useBespokeRoomBrief();
+
+  const [draftMessage, setDraftMessage] = useState<string | null>(null);
+  const [draftOwnership, setDraftOwnership] = useState<string | null>(null);
+  const [briefExpanded, setBriefExpanded] = useState(() => fromStudio);
+  const [showAllSnapshots, setShowAllSnapshots] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const messageValue = draftMessage ?? briefNotes;
+  const ownershipValue =
+    draftOwnership ?? (activeDesign ? (activeDesign.mode === "renter" ? "rent" : "own") : "");
+
+  const activeRoomPack = useMemo(
+    () => (activeDesign ? getRoomPack(activeDesign.roomId) : null),
+    [activeDesign],
+  );
+  const resolvedTheme = useMemo(
+    () => (activeDesign ? resolveBriefTheme(activeDesign.themeId) : null),
+    [activeDesign],
+  );
+  const choiceCount = useMemo(() => countDesignItems(activeDesign), [activeDesign]);
+  const highlights = useMemo(
+    () => (activeDesign ? buildDesignHighlights(activeDesign) : []),
+    [activeDesign],
+  );
+  const snapshotCategorySummary = useMemo(
+    () => buildSnapshotCategorySummary(snapshots),
+    [snapshots],
+  );
+
+  const showBriefCard = Boolean(
+    design || activeDesign || snapshots.length > 0 || customArtUrl || roomBrief,
+  );
+
+  const hasStudioSummaryData = Boolean(
+    activeDesign ||
+      snapshots.length > 0 ||
+      customArtUrl ||
+      roomBrief ||
+      selectedPreferences.length > 0 ||
+      briefNotes.trim().length > 0,
+  );
+
+  // Combine ALL captured 3D room angles + uploaded custom artwork into one inspectable lightbox gallery
+  const lightboxItems = useMemo<LightboxItem[]>(() => {
+    const list: LightboxItem[] = snapshots.map((snap) => ({
+      id: `snap-${snap.viewpointId}`,
+      label: snap.label,
+      caption: `${activeRoomPack?.name ?? "3D Studio Room"} · ${snap.label}`,
+      src: snap.dataUrl,
+    }));
+    if (customArtUrl) {
+      list.push({
+        id: "custom-art",
+        label: "Your uploaded artwork",
+        caption: "Client-supplied artwork placed inside the 3D room",
+        src: customArtUrl,
+      });
+    }
+    return list;
+  }, [activeRoomPack?.name, customArtUrl, snapshots]);
+
+  const visibleSnapshots = showAllSnapshots
+    ? snapshots
+    : snapshots.slice(0, DEFAULT_VISIBLE_SNAPSHOTS);
+
+  // Keyboard navigation for the snapshot lightbox
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLightboxIndex(null);
+      } else if (e.key === "ArrowRight" && lightboxItems.length > 1) {
+        setLightboxIndex((prev) =>
+          prev === null ? null : (prev + 1) % lightboxItems.length,
+        );
+      } else if (e.key === "ArrowLeft" && lightboxItems.length > 1) {
+        setLightboxIndex((prev) =>
+          prev === null ? null : (prev - 1 + lightboxItems.length) % lightboxItems.length,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxIndex, lightboxItems.length]);
+
+  function buildComposedMessage(userMessage: string): string {
+    const cleanedUser = userMessage.trim();
+    if (!hasStudioSummaryData) {
+      return cleanedUser.slice(0, 4000);
+    }
+
+    const briefLines: string[] = [];
+    if (roomBrief) {
+      briefLines.push(
+        `Brief (${roomBrief.source === "ai" ? "AI Room Brief" : "Studio Architectural Brief"}): ${roomBrief.narrative}`,
+      );
+      if (roomBrief.dimsLabel) {
+        briefLines.push(`Room dimensions: ${roomBrief.dimsLabel}`);
+      }
+      if (roomBrief.teamHighlights.length > 0) {
+        briefLines.push(`Team notes: ${roomBrief.teamHighlights.join(" · ")}`);
+      }
+    }
+    if (activeDesign && activeRoomPack && resolvedTheme) {
+      briefLines.push(
+        `Room: ${activeRoomPack.name} | Theme: ${resolvedTheme.name} | Mode: ${
+          activeDesign.mode === "renter" ? "Renter" : "Owner"
+        } | Lighting: ${copy.viz.lights[activeDesign.lighting.preset]} | Choices: ${choiceCount}`,
+      );
+    }
+    if (selectedPreferences.length > 0) {
+      briefLines.push(`Preferences: ${selectedPreferences.join(", ")}`);
+    }
+    if (snapshots.length > 0) {
+      briefLines.push(
+        `Attached views: ${snapshots.length} ${snapshots.length === 1 ? "room view" : "room views"}${
+          snapshotCategorySummary ? ` (${snapshotCategorySummary})` : ""
+        }`,
+      );
+    }
+    if (customArtUrl) {
+      briefLines.push("Custom artwork uploaded: Yes");
+    }
+    if (highlights.length > 0) {
+      briefLines.push(
+        `Key finishes: ${highlights.map((h) => `${h.label}: ${h.value}`).join("; ")}`,
+      );
+    }
+    const trimmedNotes = briefNotes.trim();
+    if (trimmedNotes && !cleanedUser.includes(trimmedNotes)) {
+      briefLines.push(`Studio notes: ${trimmedNotes}`);
+    }
+
+    if (briefLines.length === 0) {
+      return cleanedUser.slice(0, 4000);
+    }
+
+    const summaryBlock = `[Auréve 3D Studio Brief]\n${briefLines.join("\n")}`;
+    if (!cleanedUser) {
+      return summaryBlock.slice(0, 4000);
+    }
+    const maxUserChars = Math.max(10, 4000 - summaryBlock.length - 2);
+    return `${cleanedUser.slice(0, maxUserChars)}\n\n${summaryBlock}`.slice(0, 4000);
+  }
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setStatus("submitting");
+    setErrorMsg("");
+
+    const formData = new FormData(e.currentTarget);
+    const rawMessage = String(formData.get("message") ?? "");
+    const composedMessage = buildComposedMessage(rawMessage);
+
+    const payload = {
+      name: String(formData.get("name") ?? ""),
+      email: String(formData.get("email") ?? ""),
+      phone: String(formData.get("phone") ?? "") || undefined,
+      propertyType: String(formData.get("propertyType") ?? "") || undefined,
+      ownership: String(formData.get("ownership") ?? "") || undefined,
+      city: String(formData.get("city") ?? "") || undefined,
+      message: composedMessage,
+      designId: design?.id,
+      roomBrief: roomBrief
+        ? {
+            headline: roomBrief.headline,
+            narrative: roomBrief.narrative,
+            teamHighlights: roomBrief.teamHighlights.slice(0, 8),
+            source: roomBrief.source,
+            dimsLabel: roomBrief.dimsLabel,
+            snapshotCount: snapshots.length || roomBrief.snapshotCount,
+            captureKind: roomBrief.captureKind,
+          }
+        : undefined,
+      previewImages:
+        snapshots.length > 0
+          ? snapshots.slice(0, 4).map((s) => ({ label: s.label, dataUrl: s.dataUrl }))
+          : undefined,
+      consent: formData.get("consent") === "on",
+      website: String(formData.get("website") ?? ""),
+      turnstileToken: "pending-turnstile-widget",
+    };
+
+    try {
+      const res = await fetch("/api/enquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? copy.contact.error);
+      }
+      setStatus("success");
+    } catch (err) {
+      setStatus("error");
+      setErrorMsg(err instanceof Error ? err.message : copy.contact.error);
+    }
+  }
+
+  const activeLightboxItem =
+    lightboxIndex !== null ? lightboxItems[lightboxIndex] ?? null : null;
+
+  return (
+    <>
+      <div className="grid w-full max-w-full gap-10 lg:grid-cols-12 lg:items-start lg:gap-12">
+        {/* LEFT COLUMN: Collapsible Attached 3D Studio Brief (stays sticky while collapsed) */}
+        <div
+          className={`min-w-0 space-y-5 lg:col-span-5 ${
+            !briefExpanded ? "sticky top-[68px] z-20 sm:top-[78px] lg:top-[84px]" : ""
+          }`}
+        >
+          {showBriefCard ? (
+            <section
+              aria-label="Your Studio Design Brief"
+              className={`glass-surface w-full max-w-full overflow-hidden rounded-2xl border border-[#DFD7CB] backdrop-blur-xl transition-shadow [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#260A14]/88 ${
+                !briefExpanded
+                  ? "bg-white/94 shadow-[0_14px_34px_-14px_rgba(24,10,15,0.16)] [[data-appearance=burgundy]_&]:shadow-[0_16px_38px_-14px_rgba(0,0,0,0.62)]"
+                  : "bg-white/85 shadow-[0_8px_30px_-14px_rgba(24,10,15,0.08)] [[data-appearance=burgundy]_&]:shadow-[0_14px_36px_-14px_rgba(0,0,0,0.5)]"
+              }`}
+            >
+              {/* Collapsible Dropdown Trigger Header */}
+              <button
+                type="button"
+                aria-expanded={briefExpanded}
+                onClick={() => setBriefExpanded((prev) => !prev)}
+                className="flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 px-4 py-4 text-left transition-colors hover:bg-[#FAF8F4] sm:px-6 [[data-appearance=burgundy]_&]:hover:bg-[#330E1B]/80"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-micro text-[10px] tracking-[0.2em] text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+                      YOUR STUDIO DESIGN BRIEF
+                    </span>
+                    {snapshots.length > 0 ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD5C6] bg-[#FAF7F2] px-2.5 py-0.5 text-[10px] font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
+                        <Camera size={10} aria-hidden="true" />
+                        <span>
+                          {snapshots.length} {snapshots.length === 1 ? "view" : "views"}
+                        </span>
+                      </span>
+                    ) : fromStudio ? (
+                      <span className="rounded-full border border-[#DFD5C6] bg-[#FAF7F2] px-2.5 py-0.5 text-[10px] font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
+                        From 3D Studio
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {activeDesign && activeRoomPack && resolvedTheme ? (
+                    <div className="flex items-center gap-2">
+                      <span className="flex shrink-0 items-center" aria-hidden="true">
+                        <span
+                          className="h-3 w-3 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
+                          style={{ backgroundColor: resolvedTheme.accentHex }}
+                        />
+                        {resolvedTheme.secondaryHex ? (
+                          <span
+                            className="-ml-1 h-3 w-3 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
+                            style={{ backgroundColor: resolvedTheme.secondaryHex }}
+                          />
+                        ) : null}
+                        <span
+                          className="-ml-1 h-3 w-3 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
+                          style={{ backgroundColor: resolvedTheme.washHex }}
+                        />
+                      </span>
+                      <h2 className="font-display min-w-0 flex-1 line-clamp-2 text-base leading-snug text-[#180A0F] sm:truncate sm:text-xl [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                        {activeRoomPack.name} · {resolvedTheme.name}
+                      </h2>
+                      {design?.id ? (
+                        <span className="sr-only">{design.id}</span>
+                      ) : null}
+                    </div>
+                  ) : design ? (
+                    <h2 className="font-display truncate text-lg text-[#180A0F] sm:text-xl [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                      {design.themeLabel ?? "Abuja Living Room"} · {design.id}
+                    </h2>
+                  ) : (
+                    <h2 className="font-display truncate text-lg text-[#180A0F] sm:text-xl [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                      3D Studio Room Brief
+                    </h2>
+                  )}
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#DFD7CB] bg-[#FAF9F6] text-[#180A0F] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#1A060C] [[data-appearance=burgundy]_&]:text-[#FAF9F6]"
+                >
+                  {briefExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                </span>
+              </button>
+
+              {/* Expandable Brief Body */}
+              {briefExpanded ? (
+                <div className="space-y-5 border-t border-[#EAE3D8] px-5 pt-4 pb-5 sm:px-6 sm:pb-6 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                  {/* Bespoke Captured Room Description for Auréve Team */}
+                  {roomBrief ? (
+                    <div className="space-y-3 rounded-xl border border-[#DFD4C4] bg-[#FAF8F4] p-4 [[data-appearance=burgundy]_&]:border-[#C89B54]/28 [[data-appearance=burgundy]_&]:bg-[#1D0710]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD5C6] bg-white px-2.5 py-0.5 text-[10px] font-medium tracking-[0.14em] text-[#4A0E1E] uppercase [[data-appearance=burgundy]_&]:border-[#C89B54]/35 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
+                          {roomBrief.source === "ai" ? (
+                            <Sparkles size={11} aria-hidden="true" />
+                          ) : null}
+                          <span>
+                            {roomBrief.source === "ai"
+                              ? "AI Room Description"
+                              : "Studio Architectural Brief"}
+                          </span>
+                        </span>
+                        {roomBrief.dimsLabel ? (
+                          <span className="text-[11px] font-medium tabular-nums text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/70">
+                            {roomBrief.dimsLabel}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {snapshots[0] ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxIndex(0)}
+                          className="group relative block w-full cursor-pointer overflow-hidden rounded-lg border border-[#E2D9CC] text-left [[data-appearance=burgundy]_&]:border-[#C89B54]/24"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={snapshots[0].dataUrl}
+                            alt={`Bespoke room capture — ${snapshots[0].label}`}
+                            className="aspect-[16/9] w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                          <span className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/40 to-transparent px-3 py-2 text-[11px] font-medium text-[#FAF9F6]">
+                            <span className="truncate">
+                              {snapshots[0].label}
+                              {snapshots.length > 1 ? ` · +${snapshots.length - 1} more views` : ""}
+                            </span>
+                            <Expand size={12} aria-hidden="true" className="shrink-0 opacity-85" />
+                          </span>
+                        </button>
+                      ) : null}
+
+                      <p className="text-xs leading-relaxed text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/90">
+                        {roomBrief.narrative}
+                      </p>
+
+                      {roomBrief.teamHighlights.length > 0 ? (
+                        <ul className="space-y-1 border-t border-[#EAE2D6] pt-2.5 text-[11px] leading-snug text-[#5E4D52] [[data-appearance=burgundy]_&]:border-[#C89B54]/20 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
+                          {roomBrief.teamHighlights.slice(0, 5).map((line, i) => (
+                            <li key={i} className="flex items-start gap-2">
+                              <span
+                                aria-hidden="true"
+                                className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#C89B54]"
+                              />
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {activeDesign && activeRoomPack && resolvedTheme ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
+                        <span className="rounded-full bg-[#F4EFE7] px-2.5 py-0.5 font-medium text-[#3A1923] [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
+                          {activeDesign.mode === "renter" ? "Renter mode" : "Owner mode"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{copy.viz.lights[activeDesign.lighting.preset]} lighting</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">{choiceCount} choices</span>
+                        {design?.id ? (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px]">{design.id}</span>
+                          </>
+                        ) : null}
+                      </div>
+
+                      <Link
+                        href={`/visualise#theme=${encodeURIComponent(activeDesign.themeId)}&room=${encodeURIComponent(activeDesign.roomId)}`}
+                        className="inline-flex min-h-[34px] items-center rounded-full border border-[#D8CEC0] bg-[#FAF9F6] px-3.5 text-xs font-medium text-[#180A0F] transition-colors hover:border-[#4A0E1E] hover:text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/32 [[data-appearance=burgundy]_&]:bg-[#1A060C] [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
+                      >
+                        Edit in 3D
+                      </Link>
+                    </div>
+                  ) : null}
+
+                  {/* Multi-Angle 3D Room Snapshots Contact Sheet (avoid duplicating a lone hero shot already shown in roomBrief) */}
+                  {snapshots.length > 0 && (!roomBrief || snapshots.length > 1) ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <p className="flex items-center gap-1.5 text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                            <Camera
+                              size={13}
+                              aria-hidden="true"
+                              className="text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                            />
+                            <span>
+                              {snapshots.length}{" "}
+                              {snapshots.length === 1 ? "room view" : "room views"} attached
+                            </span>
+                          </p>
+                          {snapshotCategorySummary ? (
+                            <p className="text-[11px] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/62">
+                              {snapshotCategorySummary}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        {snapshots.length > DEFAULT_VISIBLE_SNAPSHOTS ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllSnapshots((prev) => !prev)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D8CEC0] bg-[#FAF9F6] px-3 py-1 text-[11px] font-medium text-[#3A1923] transition-colors hover:border-[#4A0E1E] hover:bg-[#F3ECE2] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#1A060C] [[data-appearance=burgundy]_&]:text-[#E8C98F] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:bg-[#35101D]"
+                          >
+                            {showAllSnapshots ? (
+                              <>
+                                <span>Show fewer</span>
+                                <ChevronUp size={12} aria-hidden="true" />
+                              </>
+                            ) : (
+                              <>
+                                <span>Expand all {snapshots.length}</span>
+                                <ChevronDown size={12} aria-hidden="true" />
+                              </>
+                            )}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {visibleSnapshots.map((snap, idx) => (
+                          <button
+                            key={`${snap.viewpointId}-${idx}`}
+                            type="button"
+                            onClick={() => setLightboxIndex(idx)}
+                            aria-label={`Inspect ${snap.label} (${idx + 1} of ${snapshots.length})`}
+                            className="group relative cursor-pointer overflow-hidden rounded-lg border border-[#E2D9CC] bg-[#F4EFE8] text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#16050B]"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={snap.dataUrl}
+                              alt={`${activeRoomPack?.name ?? "Studio room"} — ${snap.label}`}
+                              className="aspect-[16/10] w-full object-cover"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#180A0F]/65 text-[#FAF9F6] opacity-0 transition-opacity group-hover:opacity-100"
+                            >
+                              <Expand size={10} />
+                            </span>
+                            <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/40 to-transparent px-1.5 py-1 text-[10px] font-medium text-[#FAF9F6]">
+                              {snap.label}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {/* Uploaded Custom Artwork Preview */}
+                  {customArtUrl ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2D6C3] bg-[#FAF8F4] p-3 [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#1D0710]">
+                      <div className="flex min-w-0 items-center gap-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={customArtUrl}
+                          alt="Your uploaded artwork"
+                          className="h-14 w-14 shrink-0 rounded-lg border border-[#DFD5C6] object-cover [[data-appearance=burgundy]_&]:border-[#C89B54]/30"
+                        />
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                            <ImageIcon
+                              size={13}
+                              aria-hidden="true"
+                              className="text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                            />
+                            <span>Your uploaded artwork</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/65">
+                            Included with your brief for framing and colour matching.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxIndex(snapshots.length)}
+                        className="shrink-0 cursor-pointer rounded-full border border-[#D8CEC0] px-3 py-1.5 text-[11px] font-medium text-[#180A0F] transition-colors hover:border-[#4A0E1E] hover:text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/32 [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {/* Key Finishes & Furniture Highlights */}
+                  {highlights.length > 0 ? (
+                    <div className="space-y-2">
+                      <p className="font-micro text-[10px] tracking-[0.18em] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#E3C27A]/85">
+                        Key finishes &amp; furniture highlights
+                      </p>
+                      <dl className="grid gap-2 sm:grid-cols-2">
+                        {highlights.map((item) => (
+                          <div
+                            key={item.key}
+                            className="flex items-center gap-2.5 rounded-lg border border-[#EAE2D6] bg-[#FAF8F4] px-3 py-2 [[data-appearance=burgundy]_&]:border-[#C89B54]/20 [[data-appearance=burgundy]_&]:bg-[#1D0710]"
+                          >
+                            {item.swatchHex ? (
+                              <span
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
+                                style={{ backgroundColor: item.swatchHex }}
+                              />
+                            ) : null}
+                            <div className="min-w-0 flex-1">
+                              <dt className="text-[10px] tracking-wide text-[#6E5C62] uppercase [[data-appearance=burgundy]_&]:text-[#FAF9F6]/58">
+                                {item.label}
+                              </dt>
+                              <dd className="truncate text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                {item.value}
+                              </dd>
+                            </div>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {siteConfig.address || siteConfig.email || whatsappE164 ? (
+            <div className="space-y-3 pt-1">
+              {siteConfig.address ? (
+                <p className="text-xs text-[#3B2A30] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/78">
+                  {siteConfig.address}
+                </p>
+              ) : null}
+              {siteConfig.email ? (
+                <p className="text-xs">
+                  <a
+                    href={`mailto:${siteConfig.email}`}
+                    className="font-medium text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                  >
+                    {siteConfig.email}
+                  </a>
+                </p>
+              ) : null}
+              <WhatsAppButton e164={whatsappE164} variant="light" />
+            </div>
+          ) : null}
+        </div>
+
+        {/* RIGHT COLUMN: Minimalist Swiss/Architectural Bracket-Label Consultation Form */}
+        <form onSubmit={handleSubmit} className="min-w-0 space-y-8 sm:space-y-9 lg:col-span-7">
+          {/* Honeypot */}
+          <div className="hidden" aria-hidden="true">
+            <label htmlFor="website">Website</label>
+            <input id="website" name="website" type="text" tabIndex={-1} autoComplete="off" />
+          </div>
+
+          {/* [ YOUR NAME ] — direct inline bracket input */}
+          <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+            <input
+              required
+              minLength={2}
+              name="name"
+              type="text"
+              autoComplete="name"
+              aria-label="Your name"
+              placeholder="[ YOUR NAME ]"
+              className="underline-field font-display w-full bg-transparent py-3 text-2xl tracking-[-0.01em] text-[#180A0F] outline-none placeholder:font-display placeholder:text-[#180A0F] placeholder:opacity-95 sm:text-[28px] [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:placeholder:text-[#FAF9F6]/82"
+            />
+          </div>
+
+          {/* [ YOUR EMAIL ] — direct inline bracket input */}
+          <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+            <input
+              required
+              name="email"
+              type="email"
+              autoComplete="email"
+              aria-label="Your email"
+              placeholder="[ YOUR EMAIL ]"
+              className="underline-field font-display w-full bg-transparent py-3 text-2xl tracking-[-0.01em] text-[#180A0F] outline-none placeholder:font-display placeholder:text-[#180A0F] placeholder:opacity-95 sm:text-[28px] [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:placeholder:text-[#FAF9F6]/82"
+            />
+          </div>
+
+          {/* [ PHONE / WHATSAPP ] & [ CITY ] */}
+          <div className="grid gap-8 sm:grid-cols-2">
+            <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+              <input
+                name="phone"
+                type="tel"
+                autoComplete="tel"
+                aria-label="Phone or WhatsApp number"
+                placeholder="[ PHONE / WHATSAPP ]"
+                className="underline-field font-display w-full bg-transparent py-3 text-xl tracking-[-0.01em] text-[#180A0F] outline-none placeholder:font-display placeholder:text-[#180A0F] placeholder:opacity-95 sm:text-2xl [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:placeholder:text-[#FAF9F6]/82"
+              />
+            </div>
+
+            <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+              <input
+                name="city"
+                type="text"
+                aria-label="City"
+                placeholder="[ CITY · ABUJA ]"
+                className="underline-field font-display w-full bg-transparent py-3 text-xl tracking-[-0.01em] text-[#180A0F] outline-none placeholder:font-display placeholder:text-[#180A0F] placeholder:opacity-95 sm:text-2xl [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:placeholder:text-[#FAF9F6]/82"
+              />
+            </div>
+          </div>
+
+          {/* [ PROPERTY TYPE ] & [ OWN OR RENT ] */}
+          <div className="grid gap-8 sm:grid-cols-2">
+            <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+              <select
+                name="propertyType"
+                defaultValue=""
+                aria-label="Property type"
+                className="underline-field font-display w-full cursor-pointer bg-transparent py-3 text-xl tracking-[-0.01em] text-[#180A0F] outline-none sm:text-2xl [[data-appearance=burgundy]_&]:text-[#FAF9F6] [&>option]:bg-[#FAF9F6] [&>option]:text-[#180A0F] [[data-appearance=burgundy]_&>option]:bg-[#1B070E] [[data-appearance=burgundy]_&>option]:text-[#FAF9F6]"
+              >
+                <option value="">[ PROPERTY TYPE ]</option>
+                <option value="apartment">Apartment</option>
+                <option value="house">House</option>
+                <option value="villa">Villa</option>
+                <option value="office">Office</option>
+                <option value="shop">Shop / Commercial</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+
+            <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+              <select
+                name="ownership"
+                value={ownershipValue}
+                onChange={(e) => setDraftOwnership(e.target.value)}
+                aria-label="Own or rent"
+                className="underline-field font-display w-full cursor-pointer bg-transparent py-3 text-xl tracking-[-0.01em] text-[#180A0F] outline-none sm:text-2xl [[data-appearance=burgundy]_&]:text-[#FAF9F6] [&>option]:bg-[#FAF9F6] [&>option]:text-[#180A0F] [[data-appearance=burgundy]_&>option]:bg-[#1B070E] [[data-appearance=burgundy]_&>option]:text-[#FAF9F6]"
+              >
+                <option value="">[ OWN OR RENT ]</option>
+                <option value="own">I own</option>
+                <option value="rent">I rent</option>
+                <option value="unsure">Not sure yet</option>
+              </select>
+            </div>
+          </div>
+
+          {/* [ CUSTOMER PREFERENCES ] */}
+          <div className="space-y-3 pt-1" role="group" aria-labelledby="preferences-heading">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span
+                id="preferences-heading"
+                className="font-display block text-lg tracking-[-0.01em] text-[#180A0F] uppercase sm:text-xl [[data-appearance=burgundy]_&]:text-[#FAF9F6]"
+              >
+                [ CUSTOMER PREFERENCES ]
+              </span>
+              {selectedPreferences.length > 0 ? (
+                <span className="text-[11px] font-medium tracking-[0.14em] text-[#4A0E1E] uppercase [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+                  {selectedPreferences.length} selected
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {CUSTOMER_PREFERENCE_OPTIONS.map((option) => {
+                const isSelected = selectedPreferences.includes(option);
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => toggleCustomerPreference(option)}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4A0E1E] ${
+                      isSelected
+                        ? "border-[#180A0F] bg-[#180A0F] text-[#FAF9F6] [[data-appearance=burgundy]_&]:border-[#E3C27A] [[data-appearance=burgundy]_&]:bg-[#E8C98F] [[data-appearance=burgundy]_&]:text-[#16050B]"
+                        : "border-[#D5CBBF] bg-white/75 text-[#3B2A30] hover:border-[#4A0E1E] hover:text-[#180A0F] [[data-appearance=burgundy]_&]:border-[#C89B54]/28 [[data-appearance=burgundy]_&]:bg-[#260A14]/75 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/85 [[data-appearance=burgundy]_&]:hover:border-[#E3C27A]/70 [[data-appearance=burgundy]_&]:hover:text-[#FAF9F6]"
+                    }`}
+                  >
+                    {isSelected ? <Check size={12} aria-hidden="true" /> : null}
+                    <span>{option}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* [ MESSAGE ] — direct inline bracket textarea */}
+          <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
+            <textarea
+              required={!roomBrief}
+              minLength={roomBrief ? undefined : 10}
+              name="message"
+              rows={4}
+              aria-label="Message and studio notes"
+              value={messageValue}
+              onChange={(e) => setDraftMessage(e.target.value)}
+              placeholder={
+                roomBrief
+                  ? "[ OPTIONAL PERSONAL NOTES OR TIMELINE ]"
+                  : "[ MESSAGE & STUDIO NOTES ]"
+              }
+              className="underline-field font-display w-full resize-y bg-transparent py-3 text-2xl tracking-[-0.01em] text-[#180A0F] outline-none placeholder:font-display placeholder:text-[#180A0F] placeholder:opacity-95 sm:text-[26px] [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:placeholder:text-[#FAF9F6]/82"
+            />
+          </div>
+
+          {/* Privacy Consent Checkbox */}
+          <label className="flex items-start gap-3 text-xs leading-relaxed text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
+            <input
+              required
+              type="checkbox"
+              name="consent"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#4A0E1E] [[data-appearance=burgundy]_&]:accent-[#E3C27A]"
+            />
+            <span>{copy.contact.consentPlaceholder}</span>
+          </label>
+
+          {/* Status Feedback */}
+          {status === "success" ? (
+            <p
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-[#2F6B4F]/25 bg-[#2F6B4F]/10 p-4 text-sm text-[#2F6B4F] [[data-appearance=burgundy]_&]:border-[#52B788]/35 [[data-appearance=burgundy]_&]:bg-[#1B4332]/45 [[data-appearance=burgundy]_&]:text-[#B7E4C7]"
+            >
+              {copy.contact.success}
+            </p>
+          ) : null}
+          {status === "error" ? (
+            <p
+              role="alert"
+              className="rounded-lg border border-[#9B1C2E]/25 bg-[#9B1C2E]/10 p-4 text-sm text-[#9B1C2E] [[data-appearance=burgundy]_&]:border-[#F28482]/40 [[data-appearance=burgundy]_&]:bg-[#590D22]/55 [[data-appearance=burgundy]_&]:text-[#FFD6DA]"
+            >
+              {errorMsg || copy.contact.error}
+            </p>
+          ) : null}
+
+          {/* Architectural Submit CTA */}
+          <div className="pt-2">
+            <button
+              type="submit"
+              disabled={status === "submitting"}
+              className="btn-aureve inline-flex cursor-pointer items-center justify-center rounded-sm bg-[#180A0F] px-12 py-4 text-xs font-medium tracking-[0.22em] text-[#FAF9F6] uppercase transition-all hover:bg-[#4A0E1E] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#4A0E1E] [[data-appearance=burgundy]_&]:border [[data-appearance=burgundy]_&]:border-[#E3C27A]/60 [[data-appearance=burgundy]_&]:bg-[#E8C98F] [[data-appearance=burgundy]_&]:text-[#16050B] [[data-appearance=burgundy]_&]:hover:bg-[#FAF9F6]"
+            >
+              {status === "submitting" ? "SENDING…" : "SUBMIT"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Full-Resolution Multi-Angle Room Snapshot & Artwork Lightbox Modal */}
+      {activeLightboxItem ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Inspecting ${activeLightboxItem.label}`}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#140509]/88 p-4 backdrop-blur-md sm:p-8"
+          onClick={() => setLightboxIndex(null)}
+        >
+          <div
+            className="relative w-full max-w-4xl overflow-hidden rounded-2xl border border-[#C89B54]/40 bg-[#1B080E] text-[#FAF9F6] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[#C89B54]/20 px-5 py-3.5">
+              <div>
+                <p className="font-micro text-[10px] tracking-[0.2em] text-[#E3C27A]">
+                  {lightboxIndex !== null
+                    ? `${lightboxIndex + 1} / ${lightboxItems.length} · ${activeLightboxItem.label}`
+                    : activeLightboxItem.label}
+                </p>
+                <p className="font-display mt-0.5 text-lg text-[#FAF9F6]">
+                  {activeLightboxItem.caption}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxIndex(null)}
+                aria-label="Close image preview"
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-[#C89B54]/35 text-[#FAF9F6] transition-colors hover:bg-[#4A0E1E]"
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="relative bg-black/50">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={activeLightboxItem.src}
+                alt={activeLightboxItem.caption}
+                className="max-h-[72dvh] w-full object-contain"
+              />
+
+              {lightboxItems.length > 1 ? (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous angle"
+                    onClick={() =>
+                      setLightboxIndex((prev) =>
+                        prev === null
+                          ? 0
+                          : (prev - 1 + lightboxItems.length) % lightboxItems.length,
+                      )
+                    }
+                    className="absolute top-1/2 left-3 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#C89B54]/40 bg-[#140509]/75 text-[#FAF9F6] transition-colors hover:bg-[#4A0E1E]"
+                  >
+                    <ChevronLeft size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next angle"
+                    onClick={() =>
+                      setLightboxIndex((prev) =>
+                        prev === null ? 0 : (prev + 1) % lightboxItems.length,
+                      )
+                    }
+                    className="absolute top-1/2 right-3 inline-flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-[#C89B54]/40 bg-[#140509]/75 text-[#FAF9F6] transition-colors hover:bg-[#4A0E1E]"
+                  >
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </button>
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs text-[#FAF9F6]/80">
+              <span>
+                {lightboxIndex !== null
+                  ? `View ${lightboxIndex + 1} of ${lightboxItems.length}`
+                  : "Room view"}
+              </span>
+              <div className="flex items-center gap-3">
+                {lightboxItems.length > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxIndex((prev) =>
+                          prev === null
+                            ? 0
+                            : (prev - 1 + lightboxItems.length) % lightboxItems.length,
+                        )
+                      }
+                      className="cursor-pointer rounded-full border border-[#C89B54]/30 px-3 py-1 text-[11px] text-[#FAF9F6] transition-colors hover:bg-[#4A0E1E]"
+                    >
+                      Prev ←
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxIndex((prev) =>
+                          prev === null ? 0 : (prev + 1) % lightboxItems.length,
+                        )
+                      }
+                      className="cursor-pointer rounded-full border border-[#C89B54]/30 px-3 py-1 text-[11px] text-[#FAF9F6] transition-colors hover:bg-[#4A0E1E]"
+                    >
+                      Next →
+                    </button>
+                  </div>
+                ) : null}
+                <span className="text-[11px] text-[#E3C27A]">Press Esc to close</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

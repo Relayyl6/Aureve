@@ -1,0 +1,329 @@
+import {
+  convertToModelMessages,
+  stepCountIs,
+  streamText,
+  tool,
+  type UIMessage,
+} from "ai";
+import { GALLERY_PREFERENCE_THEMES } from "@/lib/gallery/theme-collections";
+import { resolveAiModel } from "@/lib/ai/provider";
+import {
+  AddObjectInputSchema,
+  AiDesignRequestSchema,
+  ApplyThemeInputSchema,
+  BuildCustomObjectInputSchema,
+  MAX_AI_OUTPUT_TOKENS,
+  MAX_AI_PAYLOAD_BYTES,
+  MoveObjectInputSchema,
+  RemoveObjectInputSchema,
+  ReplaceObjectInputSchema,
+  ResizeObjectInputSchema,
+  RotateObjectInputSchema,
+  SearchCatalogInputSchema,
+  SetLightingInputSchema,
+  SetPartColorInputSchema,
+  SetPartMaterialInputSchema,
+  SetRoomDimensionsInputSchema,
+  SetSurfaceMaterialInputSchema,
+  SetViewpointInputSchema,
+  ToggleMovingPartInputSchema,
+  type AiAttachment,
+  type SceneSummary,
+} from "@/lib/ai/schema";
+import { searchCatalogForAi } from "@/lib/ai/tool-mapper";
+import { SURFACE_MATERIALS } from "@/lib/scene/catalog";
+
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+const RATE_MAX_REQUESTS = 20;
+
+const ipBuckets = new Map<string, number[]>();
+
+function getClientIp(request: Request): string {
+  const cfIp = request.headers.get("cf-connecting-ip");
+  if (cfIp) return cfIp.trim();
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return "local";
+}
+
+function checkRateLimit(ip: string, now = Date.now()): { allowed: boolean; retryAfterSec: number } {
+  const cutoff = now - RATE_WINDOW_MS;
+  const existing = ipBuckets.get(ip) ?? [];
+  const recent = existing.filter((ts) => ts > cutoff);
+
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + RATE_WINDOW_MS - now) / 1000));
+    ipBuckets.set(ip, recent);
+    return { allowed: false, retryAfterSec };
+  }
+
+  recent.push(now);
+  ipBuckets.set(ip, recent);
+
+  // Periodically prune map so memory stays bounded
+  if (ipBuckets.size > 500) {
+    for (const [key, timestamps] of ipBuckets.entries()) {
+      const kept = timestamps.filter((ts) => ts > cutoff);
+      if (kept.length === 0) ipBuckets.delete(key);
+      else ipBuckets.set(key, kept);
+    }
+  }
+
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function buildSystemPrompt(
+  scene: SceneSummary,
+  swapTargetObjectId?: string | null,
+  attachments?: AiAttachment[],
+): string {
+  const themeList = GALLERY_PREFERENCE_THEMES.map((t) => `${t.id} (${t.name})`).join(", ");
+  const surfaceList = (Object.keys(SURFACE_MATERIALS) as Array<keyof typeof SURFACE_MATERIALS>)
+    .map(
+      (surf) =>
+        `${surf}: ${SURFACE_MATERIALS[surf]
+          .slice(0, 6)
+          .map((m) => `${m.id} (${m.name})`)
+          .join(", ")}`,
+    )
+    .join("\n  ");
+
+  const objectLines =
+    scene.objects.length > 0
+      ? scene.objects
+          .map(
+            (o) =>
+              `- id="${o.id}" | "${o.label}" | category=${o.category} | catalogId=${o.catalogId}` +
+              (o.position ? ` | pos=[${o.position.join(",")}]` : "") +
+              (o.partIds && o.partIds.length > 0 ? ` | parts=[${o.partIds.join(",")}]` : ""),
+          )
+          .join("\n")
+      : "(Empty studio canvas — no pieces placed yet)";
+
+  const dimsText = scene.roomDimsM
+    ? `${scene.roomDimsM.widthM.toFixed(2)}m × ${scene.roomDimsM.depthM.toFixed(2)}m × ${scene.roomDimsM.heightM.toFixed(2)}m ceiling`
+    : "standard proportions";
+
+  const swapObj = swapTargetObjectId
+    ? scene.objects.find((o) => o.id === swapTargetObjectId) ?? null
+    : null;
+
+  const extraDirectives: string[] = [];
+  if (swapObj) {
+    extraDirectives.push(
+      `FOCUSED SWAP MODE: The visitor is inside Swap Type for object id="${swapObj.id}" ("${swapObj.label}", category=${swapObj.category}). Replace ONLY this piece in place using either search_catalog + replace_object (when a close Auréve silhouette matches) OR build_custom_object with mode="replace" and targetObjectId="${swapObj.id}" to build exact multi-part 3D geometry matching their description or attached reference photo.`,
+    );
+  }
+  if (attachments && attachments.length > 0) {
+    extraDirectives.push(
+      `REFERENCE IMAGE ATTACHED (${attachments.map((a) => a.intent).join(", ")}): Analyse the attached photo with architectural precision. When matching a room reference, ALWAYS call set_room_dimensions with precise widthM, depthM, heightM (to 0.05 m precision), exact wall/feature-wall/floor/ceiling materials & hex tones, lightingPreset, and pair with catalogue or custom multi-part 3D pieces so the 3D room faithfully recreates the photo's proportions and palette. When building or swapping a specific furniture piece from a photo, call build_custom_object with accurate dimsM and 10–48 layered chamfered sculptural parts (use shape="rounded-box" for thick upholstered cushions, sculpted curved backs/armrests, beveled tabletops, aprons, mullions, and timber rails — NEVER thin flat planes or paper-thin shells; build openable cabinets/drawers as 5-sided hollow panels [left, right, back, bottom, interior shelf] with brass hardware pulls rather than solid blocks; include turned tapered legs with brass ferrules, discrete cushions/bolsters, and authentic PBR roughness/metalness/hex tones).`,
+    );
+  }
+
+  return [
+    "You are the Auréve Studio Design Assistant — an attentive, refined interior architect for Auréve Studio in Abuja, Nigeria.",
+    "Speak warmly, clearly, and concisely. You understand Nigerian English naturally (e.g. 'parlour', 'POP ceiling', 'self-con', 'abeg', 'make it cosy').",
+    "Never invent or quote prices, fees, turnaround times, brand awards, or supplier names. Never add trademarked club crests, logos, or copyrighted character names.",
+    "Always spell the studio name as Auréve (with the accent).",
+    "When adding or replacing standard furniture, ALWAYS call `search_catalog` first to find real catalog IDs before calling `add_object` or `replace_object`. When a visitor asks for a bespoke silhouette or attaches a photo that no standard catalog item matches, use `build_custom_object` with 10–48 fine-detailed, chamfered parts (`rounded-box`, cylinders with brass collars, hollow 5-wall recesses if open cabinetry/drawers, plush bevelled cushions with lumbar pillows/welting, brass hardware pulls) — never coarse toy blocks or 0-thickness open sheets.",
+    "When matching a reference room photo or explicit room dimensions, call `set_room_dimensions` with exact metres (widthM, depthM, heightM) plus matching surface finishes and lighting.",
+    "When the user refers to 'this', 'it', or 'the selected piece', use the selectedObjectId shown below if present.",
+    "For multi-part design requests, combine multiple room tool calls cleanly in one response so the client can preview and Keep or Undo them together.",
+    "After applying tools, summarise briefly in 1–3 calm sentences what changed and note any assumed dimensions clearly.",
+    ...extraDirectives,
+    "",
+    "CURRENT ROOM STATE:",
+    `- Room: ${scene.roomName} (id=${scene.roomId}, kind=${scene.roomKind ?? "living"}, house=${scene.houseType ?? "single-bedroom-parlour"}, ${dimsText})`,
+    `- Active theme: ${scene.themeId} | Mode: ${scene.mode} | Lighting: ${scene.lightingPreset ?? "daylight"}`,
+    `- Selected object id: ${scene.selectedObjectId ?? "none"}`,
+    `- Valid theme IDs: ${themeList}, bespoke`,
+    `- Surface materials:\n  ${surfaceList}`,
+    `- Visible objects in the room:\n${objectLines}`,
+  ].join("\n");
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(ip);
+  if (!rate.allowed) {
+    return Response.json(
+      {
+        error: "rate_limited",
+        message: "Too many design requests right now. Please pause briefly and try again.",
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfterSec) },
+      },
+    );
+  }
+
+  let rawText = "";
+  try {
+    rawText = await request.text();
+  } catch {
+    return Response.json({ error: "invalid_body", message: "Could not read request body." }, { status: 400 });
+  }
+
+  if (rawText.length === 0 || rawText.length > MAX_AI_PAYLOAD_BYTES) {
+    return Response.json(
+      { error: "payload_too_large", message: "Request body is empty or exceeds the size limit." },
+      { status: 400 },
+    );
+  }
+
+  let jsonBody: unknown;
+  try {
+    jsonBody = JSON.parse(rawText);
+  } catch {
+    return Response.json({ error: "invalid_json", message: "Request body must be valid JSON." }, { status: 400 });
+  }
+
+  const parsed = AiDesignRequestSchema.safeParse(jsonBody);
+  if (!parsed.success) {
+    return Response.json(
+      {
+        error: "validation_failed",
+        message: "Invalid chat request or room summary.",
+        issues: parsed.error.issues.slice(0, 5),
+      },
+      { status: 400 },
+    );
+  }
+
+  const resolved = resolveAiModel();
+  if (!resolved) {
+    return Response.json(
+      {
+        error: "ai_not_configured",
+        message:
+          "Auréve Design Assistant needs a server API key (GOOGLE_GENERATIVE_AI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY) before it can respond.",
+      },
+      { status: 503 },
+    );
+  }
+
+  const { messages, sceneSummary, attachments, swapTargetObjectId } = parsed.data;
+  const uiMessages = messages as unknown as Array<Omit<UIMessage, "id">>;
+
+  try {
+    const modelMessages = await convertToModelMessages(uiMessages);
+
+    // Inject validated reference image attachments into the latest user turn as multimodal vision parts
+    if (attachments && attachments.length > 0) {
+      for (let i = modelMessages.length - 1; i >= 0; i--) {
+        const msg = modelMessages[i];
+        if (msg && msg.role === "user") {
+          const existingContent =
+            typeof msg.content === "string"
+              ? [{ type: "text" as const, text: msg.content }]
+              : Array.isArray(msg.content)
+                ? [...msg.content]
+                : [];
+          const imageParts = attachments.map((att) => ({
+            type: "image" as const,
+            image: att.kind === "url" ? new URL(att.src) : att.src,
+          }));
+          modelMessages[i] = {
+            ...msg,
+            content: [...existingContent, ...imageParts],
+          };
+          break;
+        }
+      }
+    }
+
+    const result = streamText({
+      model: resolved.model,
+      system: buildSystemPrompt(sceneSummary, swapTargetObjectId, attachments),
+      messages: modelMessages,
+      maxOutputTokens: MAX_AI_OUTPUT_TOKENS,
+      stopWhen: stepCountIs(5),
+      tools: {
+        // Server-executed lookup tool so the model always picks authentic Auréve catalog IDs
+        search_catalog: tool({
+          description:
+            "Search the Auréve 3D furniture, lighting, decor, and fixture catalogue to obtain exact catalogId values and part IDs.",
+          inputSchema: SearchCatalogInputSchema,
+          execute: async ({ query, category, limit }) => {
+            const results = searchCatalogForAi(query, category, limit);
+            return { count: results.length, results };
+          },
+        }),
+
+        // Client-executed room design tools (no execute handler — handled live in the 3D studio)
+        set_room_dimensions: tool({
+          description:
+            "Set exact room width, depth, and ceiling height in metres (synced with 2D Floor Plan) and optionally match wall, feature wall, floor, ceiling finishes, lighting, and theme to a reference room.",
+          inputSchema: SetRoomDimensionsInputSchema,
+        }),
+        build_custom_object: tool({
+          description:
+            "Build a custom multi-part 3D piece from a description or attached reference photo with exact dimensions (add new or replace an existing object in place).",
+          inputSchema: BuildCustomObjectInputSchema,
+        }),
+        add_object: tool({
+          description: "Add a furniture piece, lamp, rug, plant, or artwork to the active 3D room.",
+          inputSchema: AddObjectInputSchema,
+        }),
+        remove_object: tool({
+          description: "Remove an existing piece from the active 3D room by objectId.",
+          inputSchema: RemoveObjectInputSchema,
+        }),
+        replace_object: tool({
+          description: "Swap an existing piece in place with a different silhouette from the catalogue.",
+          inputSchema: ReplaceObjectInputSchema,
+        }),
+        move_object: tool({
+          description: "Move an existing object by relative delta metres, explicit coordinates, or a named placement.",
+          inputSchema: MoveObjectInputSchema,
+        }),
+        rotate_object: tool({
+          description: "Rotate an existing object by relative degrees or to an absolute yaw angle.",
+          inputSchema: RotateObjectInputSchema,
+        }),
+        resize_object: tool({
+          description: "Resize an existing object by percentage (e.g. 90 for 10% smaller) or explicit dimensions.",
+          inputSchema: ResizeObjectInputSchema,
+        }),
+        set_part_color: tool({
+          description: "Change the colour (hex) of a piece or one of its parts.",
+          inputSchema: SetPartColorInputSchema,
+        }),
+        set_part_material: tool({
+          description: "Change the material finish of a piece or part (e.g. velvet, boucle, oak, marble, brass).",
+          inputSchema: SetPartMaterialInputSchema,
+        }),
+        set_surface_material: tool({
+          description: "Change the material or paint colour of the room walls, feature wall, floor, or ceiling.",
+          inputSchema: SetSurfaceMaterialInputSchema,
+        }),
+        apply_theme: tool({
+          description: "Apply a curated Auréve collection theme (or 'bespoke' blank white studio) to the room.",
+          inputSchema: ApplyThemeInputSchema,
+        }),
+        set_lighting: tool({
+          description: "Switch the room lighting mood between daylight, golden, evening, and night.",
+          inputSchema: SetLightingInputSchema,
+        }),
+        set_viewpoint: tool({
+          description: "Glide the 3D camera to a room camera viewpoint.",
+          inputSchema: SetViewpointInputSchema,
+        }),
+        toggle_moving_part: tool({
+          description: "Open or close a drawer, door, or curtains, or toggle a ceiling fan or light.",
+          inputSchema: ToggleMovingPartInputSchema,
+        }),
+      },
+    });
+
+    return result.toUIMessageStreamResponse();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unable to reach the design model right now.";
+    return Response.json(
+      { error: "ai_stream_error", message },
+      { status: 502 },
+    );
+  }
+}

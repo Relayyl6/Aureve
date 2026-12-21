@@ -1,0 +1,184 @@
+{
+  "baseUrl": "http://localhost:3001",
+  "checks": {
+    "t1": {
+      "state": "WALKING",
+      "totalLen": 54.1,
+      "fps": 20,
+      "visible": [
+        {
+          "slug": "lifestyle-music-3",
+          "leftPct": -5.7,
+          "rightPct": 3.3,
+          "widthPct": 9,
+          "heightPct": 13.7,
+          "centerYPct": 49.3
+        },
+        {
+          "slug": "lifestyle-travel-1",
+          "leftPct": 16.8,
+          "rightPct": 23.3,
+          "widthPct": 6.5,
+          "heightPct": 7.8,
+          "centerYPct": 49.6
+        },
+        {
+          "slug": "lifestyle-travel-2",
+          "leftPct": 24.8,
+          "rightPct": 29.2,
+          "widthPct": 4.4,
+          "heightPct": 8.8,
+          "centerYPct": 49.7
+        },
+        {
+          "slug": "lifestyle-travel-3",
+          "leftPct": 30.5,
+          "rightPct": 35.5,
+          "widthPct": 5,
+          "heightPct": 6.4,
+          "centerYPct": 49.8
+        },
+        {
+          "slug": "lifestyle-film-1",
+          "leftPct": 43.1,
+          "rightPct": 46.4,
+          "widthPct": 3.4,
+          "heightPct": 8,
+          "centerYPct": 50
+        },
+        {
+          "slug": "lifestyle-film-2",
+          "leftPct": 47.5,
+          "rightPct": 51.8,
+          "widthPct": 4.3,
+          "heightPct": 6.6,
+          "centerYPct": 50
+        },
+        {
+          "slug": "lifestyle-film-3",
+          "leftPct": 52.9,
+          "rightPct": 56.5,
+          "widthPct": 3.7,
+          "heightPct": 8.7,
+          "centerYPct": 50.1
+        },
+        {
+          "slug": "lifestyle-art-1",
+          "leftPct": 64.4,
+          "rightPct": 70.1,
+          "widthPct": 5.7,
+          "heightPct": 9.8,
+          "centerYPct": 50.2
+        },
+        {
+          "slug": "lifestyle-art-2",
+          "leftPct": 71.6,
+          "rightPct": 77.4,
+          "widthPct": 5.8,
+          "heightPct": 14.7,
+          "centerYPct": 50.3
+        },
+        {
+          "slug": "lifestyle-art-3",
+          "leftPct": 79.4,
+          "rightPct": 89,
+          "widthPct": 9.6,
+          "heightPct": 17,
+          "centerYPct": 50.5
+        }
+      ]
+    },
+    "t4": {
+      "heroHeight": 1078,
+      "eyebrow": {
+        "left": 647,
+        "top": 854,
+        "right": 1271,
+        "bottom": 873,
+        "width": 624,
+        "height": 19,
+        "centerY": 863
+      },
+      "headline": {
+        "left": 647,
+        "top": 881,
+        "right": 1271,
+        "bottom": 931,
+        "width": 624,
+        "height": 50,
+        "centerY": 906
+      },
+      "cta": {
+        "left": 860,
+        "top": 943,
+        "right": 1057,
+        "bottom": 965,
+        "width": 196,
+        "height": 22,
+        "centerY": 954
+      },
+      "prevBtn": {
+        "left": 1731,
+        "top": 886,
+        "right": 1785,
+        "bottom": 940,
+        "width": 54,
+        "height": 54,
+        "centerY": 913
+      },
+      "nextBtn": {
+        "left": 1798,
+        "top": 886,
+        "right": 1852,
+        "bottom": 940,
+        "width": 54,
+        "height": 54,
+        "centerY": 913
+      }
+    },
+    "t6": {
+      "text": "OPEN THE COLLECTION",
+      "width": 191,
+      "height": 34,
+      "padLeft": 18,
+      "padRight": 18
+    },
+    "t5": {
+      "portraitSlug": "japandi-1",
+      "portraitHeightPct": 52.9,
+      "portraitCenterYPct": 33.7,
+      "portraitKeystonePct": 0.94,
+      "plaqueWidthPx": 111,
+      "landscapeSlug": "japandi-2",
+      "landscapeHeightPct": 52.3,
+      "traceSamples": 28
+    },
+    "t7": {
+      "hasHeaderNav": true,
+      "hasDuplicateBottomBack": false,
+      "peg0Top": 296,
+      "sheet0Top": 305,
+      "sheet0CenterX": 971,
+      "sheet0Width": 478,
+      "sheet0Height": 361,
+      "sheet1Top": 287,
+      "centreIsLowest": true,
+      "pegOverlapsSheet": true,
+      "wireBottom": 300
+    },
+    "t8": {
+      "maxSwayDeg": 4.47,
+      "finalActiveIndex": 1,
+      "finalVelocity": 0,
+      "finalSwayFill": 0.12
+    },
+    "t9": {
+      "docOverflowX": false,
+      "hintVisible": false
+    }
+  },
+  "consoleErrors": [
+    "eval() is not supported in this environment. If this page was served with a `Content-Security-Policy` header, make sure that `unsafe-eval` is included. React requires eval() in development mode for various debugging features like reconstructing callstacks from a different environment.\nReact will never use eval() in production mode",
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+}

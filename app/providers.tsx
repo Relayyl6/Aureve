@@ -1,0 +1,96 @@
+"use client";
+
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { useAppearanceMode } from "@/lib/design-session";
+import { CalmModeContext } from "@/lib/motion/useMotionLevel";
+
+const CALM_MODE_STORAGE_KEY = "aureve:calm-mode";
+const CALM_MODE_EVENT = "aureve:calm-mode-change";
+
+function subscribeCalmMode(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(CALM_MODE_EVENT, onStoreChange);
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(CALM_MODE_EVENT, onStoreChange);
+  };
+}
+
+function getCalmModeSnapshot(): boolean {
+  try {
+    return window.localStorage.getItem(CALM_MODE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function MarketingLenis({ active }: { active: boolean }) {
+  useEffect(() => {
+    if (!active) return;
+    let disposed = false;
+    let rafId = 0;
+    let lenisInstance: { raf: (t: number) => void; destroy: () => void } | null = null;
+
+    void import("lenis").then(({ default: Lenis }) => {
+      if (disposed) return;
+      const lenis = new Lenis({
+        lerp: 0.22,
+        wheelMultiplier: 1.45,
+        touchMultiplier: 1.6,
+        smoothWheel: true,
+        syncTouch: false,
+        respectReducedMotion: true,
+      });
+      lenisInstance = lenis;
+      const raf = (time: number) => {
+        lenis.raf(time);
+        rafId = requestAnimationFrame(raf);
+      };
+      rafId = requestAnimationFrame(raf);
+    });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      lenisInstance?.destroy();
+    };
+  }, [active]);
+
+  return null;
+}
+
+/**
+ * Root client providers: Calm mode state + lazy Lenis (marketing routes only).
+ * Reduced-motion behaviour: disables Lenis smooth scrolling when OS reduced-motion or Calm mode is active.
+ */
+export function Providers({ children }: { children: ReactNode }) {
+  const pathname = usePathname() ?? "/";
+  const calmMode = useSyncExternalStore(subscribeCalmMode, getCalmModeSnapshot, () => false);
+  const appearance = useAppearanceMode();
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.appearance = appearance;
+    root.dataset.surface = appearance === "burgundy" ? "dark" : "light";
+  }, [appearance]);
+
+  const setCalmMode = (value: boolean) => {
+    try {
+      window.localStorage.setItem(CALM_MODE_STORAGE_KEY, value ? "1" : "0");
+      window.dispatchEvent(new Event(CALM_MODE_EVENT));
+    } catch {
+      // Storage may be blocked in private browsing; ignore gracefully.
+    }
+  };
+
+  const isConfiguratorRoute =
+    pathname.startsWith("/visualise") || pathname.startsWith("/d/") || pathname.startsWith("/admin");
+
+  return (
+    <CalmModeContext.Provider value={{ calmMode, setCalmMode }}>
+      <MarketingLenis active={!isConfiguratorRoute && !calmMode} />
+      {children}
+    </CalmModeContext.Provider>
+  );
+}

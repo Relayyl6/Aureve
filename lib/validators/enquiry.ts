@@ -1,0 +1,55 @@
+import { z } from "zod";
+
+export const enquiryRoomBriefSchema = z
+  .object({
+    headline: z.string().trim().min(1).max(160),
+    narrative: z.string().trim().min(10).max(1800),
+    teamHighlights: z.array(z.string().trim().min(1).max(200)).max(8).optional(),
+    source: z.enum(["ai", "studio-spec"]),
+    dimsLabel: z.string().trim().max(80).optional(),
+    snapshotCount: z.number().int().min(0).max(100).optional(),
+    captureKind: z.enum(["full-sweep", "single-angle"]).optional(),
+  })
+  .strict();
+
+export const enquiryPreviewImageSchema = z
+  .object({
+    label: z.string().trim().min(1).max(80),
+    dataUrl: z
+      .string()
+      .min(24)
+      .max(450_000)
+      .refine((v) => /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(v), {
+        message: "Preview image must be a base64 image data URL.",
+      }),
+  })
+  .strict();
+
+export const enquirySchema = z
+  .object({
+    name: z.string().trim().min(2).max(100),
+    email: z.string().trim().email().max(200),
+    phone: z.string().trim().max(30).optional(),
+    whatsappOk: z.boolean().optional(),
+    propertyType: z
+      .enum(["apartment", "house", "villa", "office", "shop", "other"])
+      .optional(),
+    ownership: z.enum(["own", "rent", "unsure"]).optional(),
+    city: z.string().trim().max(80).optional(),
+    service: z.string().trim().max(80).optional(),
+    message: z.string().trim().min(10).max(4000),
+    preferredTime: z.string().max(80).optional(),
+    lifestyleText: z.string().trim().max(280).optional(),
+    designId: z
+      .string()
+      .regex(/^[0-9A-HJKMNP-TV-Z]{20}$/)
+      .optional(),
+    roomBrief: enquiryRoomBriefSchema.optional(),
+    previewImages: z.array(enquiryPreviewImageSchema).max(4).optional(),
+    consent: z.literal(true),
+    website: z.string().max(0).optional(),
+    turnstileToken: z.string().min(1),
+  })
+  .strict();
+
+export type EnquiryInput = z.infer<typeof enquirySchema>;

@@ -1,0 +1,12 @@
+import { chromium } from "@playwright/test";
+const b = await chromium.launch({ channel: "msedge", headless: true, args: ["--use-gl=angle","--use-angle=swiftshader","--enable-webgl"] });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+await p.goto("http://localhost:3000/", { waitUntil: "domcontentloaded", timeout: 60000 });
+await p.waitForSelector("canvas", { timeout: 30000 });
+await p.waitForTimeout(2000);
+await p.screenshot({ path: "verify/v2/hallway-light.png" });
+await p.getByRole("button", { name: /Switch to|night|dark|burgundy|appearance/i }).first().click();
+await p.waitForTimeout(900);
+await p.screenshot({ path: "verify/v2/hallway-dark.png" });
+await b.close();
+console.log("ok");

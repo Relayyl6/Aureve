@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aureve-studio",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-03-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aureve-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ASSETS_PUBLIC",
+      "bucket_name": "aureve-assets"
+    },
+    {
+      "binding": "SOURCES_PRIVATE",
+      "bucket_name": "aureve-sources"
+    }
+  ],
+  "vars": {
+    "R2_BUCKET_ASSETS": "aureve-assets",
+    "R2_BUCKET_SOURCES": "aureve-sources",
+    "FEATURE_ACCOUNTS": "false",
+    "FEATURE_BOOKING": "false",
+    "FEATURE_SHOP": "false",
+    "IMAGE_STRATEGY": "variants"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "heroHeight": 1078,
+  "eyebrow": {
+    "left": 647,
+    "top": 854,
+    "right": 1271,
+    "bottom": 873,
+    "width": 624,
+    "height": 19,
+    "centerY": 863
+  },
+  "headline": {
+    "left": 647,
+    "top": 881,
+    "right": 1271,
+    "bottom": 931,
+    "width": 624,
+    "height": 50,
+    "centerY": 906
+  },
+  "cta": {
+    "left": 860,
+    "top": 943,
+    "right": 1057,
+    "bottom": 965,
+    "width": 196,
+    "height": 22,
+    "centerY": 954
+  },
+  "prevBtn": {
+    "left": 1731,
+    "top": 886,
+    "right": 1785,
+    "bottom": 940,
+    "width": 54,
+    "height": 54,
+    "centerY": 913
+  },
+  "nextBtn": {
+    "left": 1798,
+    "top": 886,
+    "right": 1852,
+    "bottom": 940,
+    "width": 54,
+    "height": 54,
+    "centerY": 913
+  }
+}

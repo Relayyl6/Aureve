@@ -1,0 +1,538 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ElongatedO } from "@/components/brand/ElongatedO";
+import type { LookbookPhotoItem } from "@/lib/lookbook/server-catalog";
+import { useMotionLevel } from "@/lib/motion/useMotionLevel";
+
+type DecodedItem = LookbookPhotoItem & { uid: string };
+
+type BentoColumnLayout =
+  | { kind: "hero-tall"; uid: string; mobileW: number; desktopW: number; items: [DecodedItem] }
+  | {
+      kind: "split-tall-short";
+      uid: string;
+      mobileW: number;
+      desktopW: number;
+      topFlex: number;
+      bottomFlex: number;
+      items: [DecodedItem, DecodedItem];
+    }
+  | {
+      kind: "split-even";
+      uid: string;
+      mobileW: number;
+      desktopW: number;
+      topFlex: number;
+      bottomFlex: number;
+      items: [DecodedItem, DecodedItem];
+    }
+  | { kind: "hero-wide"; uid: string; mobileW: number; desktopW: number; items: [DecodedItem] };
+
+const PAGE_BATCH_SIZE = 24;
+const TARGET_COLUMN_WINDOW = 10;
+const LOW_BUFFER_ITEMS = 16;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+async function preloadAndDecodeImage(src: string): Promise<void> {
+  if (typeof window === "undefined" || typeof Image === "undefined") return;
+  await new Promise<void>((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = window.setTimeout(done, 2200);
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img
+          .decode()
+          .catch(() => undefined)
+          .finally(() => {
+            window.clearTimeout(timer);
+            done();
+          });
+      } else {
+        window.clearTimeout(timer);
+        done();
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      done();
+    };
+    img.src = src;
+  });
+}
+
+function buildNextBentoColumn(
+  buffer: DecodedItem[],
+  patternStep: number,
+  colUid: string,
+): BentoColumnLayout | null {
+  const pattern = patternStep % 4;
+  if (pattern === 0 && buffer.length >= 1) {
+    const item = buffer.shift()!;
+    return {
+      kind: "hero-tall",
+      uid: colUid,
+      mobileW: 268,
+      desktopW: 360,
+      items: [item],
+    };
+  }
+  if (pattern === 1 && buffer.length >= 2) {
+    const a = buffer.shift()!;
+    const b = buffer.shift()!;
+    return {
+      kind: "split-tall-short",
+      uid: colUid,
+      mobileW: 244,
+      desktopW: 320,
+      topFlex: 62,
+      bottomFlex: 38,
+      items: [a, b],
+    };
+  }
+  if (pattern === 2 && buffer.length >= 1) {
+    const item = buffer.shift()!;
+    return {
+      kind: "hero-wide",
+      uid: colUid,
+      mobileW: 300,
+      desktopW: 470,
+      items: [item],
+    };
+  }
+  if (buffer.length >= 2) {
+    const a = buffer.shift()!;
+    const b = buffer.shift()!;
+    return {
+      kind: "split-even",
+      uid: colUid,
+      mobileW: 248,
+      desktopW: 330,
+      topFlex: 38,
+      bottomFlex: 62,
+      items: [a, b],
+    };
+  }
+  if (buffer.length >= 1) {
+    const item = buffer.shift()!;
+    return {
+      kind: "hero-tall",
+      uid: colUid,
+      mobileW: 268,
+      desktopW: 360,
+      items: [item],
+    };
+  }
+  return null;
+}
+
+/**
+ * Full-viewport-height Bento infinite horizontal scrollview backed by server-paged `/api/lookbook`.
+ * Full-height columns span edge-to-edge on the right and dynamically compress in both height & width
+ * with crisp bottom-anchored motion as they enter the top-left `The Lookbook` headline zone.
+ */
+export function LookbookSection() {
+  const { isReduced } = useMotionLevel();
+  const sectionRef = useRef<HTMLElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+
+  const [columns, setColumns] = useState<BentoColumnLayout[]>([]);
+
+  const columnsRef = useRef<BentoColumnLayout[]>([]);
+  const decodedBufferRef = useRef<DecodedItem[]>([]);
+  const patternCounterRef = useRef(0);
+  const uidCounterRef = useRef(0);
+  const colCounterRef = useRef(0);
+  const nextServerOffsetRef = useRef(0);
+  const fetchingRef = useRef(false);
+  const startedPrefetchRef = useRef(false);
+
+  const offsetPxRef = useRef(0);
+  const isPausedRef = useRef(false);
+  const dragRef = useRef<{ active: boolean; startX: number; startOffset: number }>({
+    active: false,
+    startX: 0,
+    startOffset: 0,
+  });
+
+  const promoteColumnsFromBuffer = useCallback(() => {
+    let added = false;
+    while (columnsRef.current.length < TARGET_COLUMN_WINDOW && decodedBufferRef.current.length > 0) {
+      const col = buildNextBentoColumn(
+        decodedBufferRef.current,
+        patternCounterRef.current++,
+        `lb-col-${++colCounterRef.current}`,
+      );
+      if (!col) break;
+      columnsRef.current = [...columnsRef.current, col];
+      added = true;
+    }
+    if (added) {
+      setColumns(columnsRef.current);
+    }
+  }, []);
+
+  const pumpQueueFromServer = useCallback(async () => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
+    try {
+      const offset = nextServerOffsetRef.current;
+      const res = await fetch(`/api/lookbook?offset=${offset}&limit=${PAGE_BATCH_SIZE}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        items: LookbookPhotoItem[];
+        nextOffset: number;
+      };
+      nextServerOffsetRef.current = data.nextOffset;
+
+      // On first load, populate visible Bento columns immediately from server response while decoding in parallel
+      const isInitialEmpty = columnsRef.current.length === 0;
+      if (isInitialEmpty) {
+        const immediateSlice = data.items.slice(0, 12).map((item) => ({
+          ...item,
+          uid: `${item.id}-${++uidCounterRef.current}`,
+        }));
+        decodedBufferRef.current.push(...immediateSlice);
+        promoteColumnsFromBuffer();
+
+        void Promise.all(immediateSlice.map((item) => preloadAndDecodeImage(item.imageSrc)));
+        for (let i = 12; i < data.items.length; i += 4) {
+          const wave = data.items.slice(i, i + 4);
+          await Promise.all(wave.map((item) => preloadAndDecodeImage(item.imageSrc)));
+          const stamped: DecodedItem[] = wave.map((item) => ({
+            ...item,
+            uid: `${item.id}-${++uidCounterRef.current}`,
+          }));
+          decodedBufferRef.current.push(...stamped);
+          promoteColumnsFromBuffer();
+        }
+        return;
+      }
+
+      for (let i = 0; i < data.items.length; i += 4) {
+        const wave = data.items.slice(i, i + 4);
+        await Promise.all(wave.map((item) => preloadAndDecodeImage(item.imageSrc)));
+        const stamped: DecodedItem[] = wave.map((item) => ({
+          ...item,
+          uid: `${item.id}-${++uidCounterRef.current}`,
+        }));
+        decodedBufferRef.current.push(...stamped);
+        promoteColumnsFromBuffer();
+      }
+    } catch {
+      // Allow retry on subsequent scroll ticks
+    } finally {
+      fetchingRef.current = false;
+    }
+  }, [promoteColumnsFromBuffer]);
+
+  // Eagerly fetch Lookbook stream on mount so Bento images pre-decode while visitor explores top sections
+  useEffect(() => {
+    if (startedPrefetchRef.current) return;
+    startedPrefetchRef.current = true;
+    void pumpQueueFromServer().then(() => {
+      if (decodedBufferRef.current.length < LOW_BUFFER_ITEMS) {
+        void pumpQueueFromServer();
+      }
+    });
+  }, [pumpQueueFromServer]);
+
+  const syncTrack = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+
+    // Recycle scrolled-off leftmost Bento column & promote next decoded Bento column
+    let firstChild = track.firstElementChild as HTMLElement | null;
+    while (firstChild && decodedBufferRef.current.length >= 2) {
+      const style = window.getComputedStyle(track);
+      const gap = parseFloat(style.columnGap || style.gap || "18") || 18;
+      const itemSpan = firstChild.offsetWidth + gap;
+      if (offsetPxRef.current < itemSpan + 48) break;
+
+      const nextCol = buildNextBentoColumn(
+        decodedBufferRef.current,
+        patternCounterRef.current++,
+        `lb-col-${++colCounterRef.current}`,
+      );
+      if (!nextCol) break;
+
+      offsetPxRef.current -= itemSpan;
+      columnsRef.current = [...columnsRef.current.slice(1), nextCol];
+      setColumns(columnsRef.current);
+
+      firstChild = track.firstElementChild as HTMLElement | null;
+      if (decodedBufferRef.current.length < LOW_BUFFER_ITEMS && !fetchingRef.current) {
+        void pumpQueueFromServer();
+      }
+    }
+
+    if (offsetPxRef.current < 0) offsetPxRef.current = 0;
+
+    track.style.transform = `translate3d(${-offsetPxRef.current.toFixed(2)}px, 0, 0)`;
+
+    // Dynamic compression under top-left "The Lookbook" header:
+    // Full-height Bento columns entering from the right compress smoothly in BOTH height & width
+    // (anchored at bottom edge `50% 100%`) to accommodate the headline cleanly.
+    const vw = window.innerWidth || 1440;
+    const isMobile = vw < 640;
+    const trackH = track.clientHeight || 820;
+    const headerRect = headerRef.current?.getBoundingClientRect();
+    const headerZoneRight = headerRect
+      ? Math.max(headerRect.right + (isMobile ? 16 : 64), vw * (isMobile ? 0.85 : 0.42))
+      : vw * (isMobile ? 0.85 : 0.42);
+    const fadeStart = headerZoneRight + (isMobile ? 100 : 190);
+    const fadeEnd = headerZoneRight - (isMobile ? 40 : 70);
+
+    const children = track.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const colEl = children[i] as HTMLElement;
+      const baseW = Number(isMobile ? colEl.dataset.mobileW : colEl.dataset.desktopW) || 340;
+      const colScreenX = colEl.offsetLeft - offsetPxRef.current;
+      const colFocusX = colScreenX + (colEl.offsetWidth || baseW) * 0.42;
+
+      if (isReduced) {
+        colEl.style.width = `${baseW}px`;
+        colEl.style.height = `${trackH}px`;
+        continue;
+      }
+
+      // 0 on the right (full page height), 1 inside the top-left header zone.
+      // Drive real width & height cleanly in flex items-end so spacing stays tightly locked!
+      const compress = smoothstep(fadeStart, fadeEnd, colFocusX);
+      const nextW = baseW * (1 - compress * 0.22);
+      const nextH = trackH * (1 - compress * 0.27);
+      colEl.style.width = `${nextW.toFixed(1)}px`;
+      colEl.style.height = `${nextH.toFixed(1)}px`;
+    }
+  }, [isReduced, pumpQueueFromServer]);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+
+    let active = true;
+    const tick = (now: number) => {
+      if (!active) return;
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+
+      if (
+        !isReduced &&
+        !isPausedRef.current &&
+        !dragRef.current.active &&
+        columnsRef.current.length > 0
+      ) {
+        offsetPxRef.current += dt * 52;
+        syncTrack();
+      } else if (columnsRef.current.length > 0) {
+        syncTrack();
+      }
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => {
+      active = false;
+      cancelAnimationFrame(raf);
+    };
+  }, [isReduced, syncTrack]);
+
+  const holdMetaRef = useRef<{
+    startTime: number;
+    moved: boolean;
+    suppressNextClick: boolean;
+  }>({ startTime: 0, moved: false, suppressNextClick: false });
+
+  useEffect(() => {
+    const releaseHold = () => {
+      if (!isPausedRef.current && !dragRef.current.active) return;
+      const heldLong = performance.now() - holdMetaRef.current.startTime > 260;
+      if (holdMetaRef.current.moved || heldLong) {
+        holdMetaRef.current.suppressNextClick = true;
+        window.setTimeout(() => {
+          holdMetaRef.current.suppressNextClick = false;
+        }, 80);
+      }
+      isPausedRef.current = false;
+      dragRef.current.active = false;
+    };
+    window.addEventListener("pointerup", releaseHold);
+    window.addEventListener("pointercancel", releaseHold);
+    return () => {
+      window.removeEventListener("pointerup", releaseHold);
+      window.removeEventListener("pointercancel", releaseHold);
+    };
+  }, []);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    isPausedRef.current = true;
+    holdMetaRef.current = {
+      startTime: performance.now(),
+      moved: false,
+      suppressNextClick: false,
+    };
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startOffset: offsetPxRef.current,
+    };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    if (Math.abs(dx) > 6) {
+      holdMetaRef.current.moved = true;
+    }
+    if (holdMetaRef.current.moved) {
+      offsetPxRef.current = dragRef.current.startOffset - dx;
+      syncTrack();
+    }
+  };
+
+  const onPointerUp = () => {
+    const heldLong = performance.now() - holdMetaRef.current.startTime > 260;
+    if (holdMetaRef.current.moved || heldLong) {
+      holdMetaRef.current.suppressNextClick = true;
+      window.setTimeout(() => {
+        holdMetaRef.current.suppressNextClick = false;
+      }, 80);
+    }
+    isPausedRef.current = false;
+    dragRef.current.active = false;
+  };
+
+  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
+      e.preventDefault();
+      offsetPxRef.current += e.deltaX || e.deltaY;
+      syncTrack();
+    }
+  };
+
+  const renderTile = (item: DecodedItem, flexBasisStyle?: React.CSSProperties) => (
+    <Link
+      key={item.uid}
+      href={item.href}
+      draggable={false}
+      onClick={(e) => {
+        if (holdMetaRef.current.suppressNextClick) {
+          e.preventDefault();
+        }
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      style={flexBasisStyle}
+      className="group relative flex min-h-0 flex-1 overflow-hidden rounded-[12px] bg-[var(--surface-media)]"
+    >
+      <img
+        src={item.imageSrc}
+        alt={item.label}
+        loading="eager"
+        decoding="sync"
+        draggable={false}
+        className="h-full w-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.04]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/72 via-black/26 to-transparent opacity-85 transition-opacity duration-300 group-hover:opacity-100"
+      />
+      <div className="pointer-events-none absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 text-[#FAF9F6]">
+        <div className="min-w-0">
+          <p className="font-display truncate text-base leading-tight sm:text-lg">{item.label}</p>
+          <p className="mt-0.5 font-mono text-[9.5px] tracking-[0.14em] uppercase text-white/75">
+            {item.detail}
+          </p>
+        </div>
+        <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.12em] text-[#E3C27A]">
+          {item.index} →
+        </span>
+      </div>
+    </Link>
+  );
+
+  return (
+    <section
+      ref={sectionRef}
+      id="lookbook"
+      aria-labelledby="lookbook-heading"
+      className="relative h-[100svh] min-h-[640px] w-full overflow-hidden bg-[var(--surface-page)]"
+    >
+      {/* Floating Top-Left Single-Line Monumental Editorial Header */}
+      <div
+        ref={headerRef}
+        className="pointer-events-none absolute top-16 left-5 z-20 max-w-[94vw] sm:top-20 sm:left-10"
+      >
+        <p className="font-mono text-[10px] tracking-[0.22em] uppercase text-[#7A5E35] sm:text-[10.5px] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+          Spaces & Objects Across the Home
+        </p>
+        <h2
+          id="lookbook-heading"
+          className="group mt-1.5 whitespace-nowrap font-display text-[clamp(2.25rem,6.4vw,5.4rem)] leading-[0.94] font-semibold tracking-[-0.025em] text-[var(--text-primary)] drop-shadow-[0_2px_18px_rgba(250,249,246,0.92)] [[data-appearance=burgundy]_&]:drop-shadow-[0_4px_24px_rgba(20,5,10,0.88)]"
+        >
+          The L
+          <ElongatedO label="o" strokeWidth={5.2} />
+          okbook
+        </h2>
+      </div>
+
+      {/* Full-Viewport-Height Edge-to-Edge Bento Infinite Marquee (hover keeps gliding; press & hold pauses) */}
+      <div
+        className="relative h-full w-full overflow-hidden py-4 sm:py-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onWheel={onWheel}
+      >
+        <div
+          ref={trackRef}
+          className="flex h-full w-max items-end gap-2.5 px-3 sm:gap-3.5 sm:px-5 will-change-transform"
+        >
+          {columns.map((col) => {
+            const isNarrow = typeof window !== "undefined" && window.innerWidth < 640;
+            const baseW = isNarrow ? col.mobileW : col.desktopW;
+            if (col.kind === "hero-tall" || col.kind === "hero-wide") {
+              return (
+                <div
+                  key={col.uid}
+                  data-mobile-w={col.mobileW}
+                  data-desktop-w={col.desktopW}
+                  style={{ width: `${baseW}px`, height: "100%" }}
+                  className="flex shrink-0 flex-col"
+                >
+                  {renderTile(col.items[0])}
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={col.uid}
+                data-mobile-w={col.mobileW}
+                data-desktop-w={col.desktopW}
+                style={{ width: `${baseW}px`, height: "100%" }}
+                className="flex shrink-0 flex-col gap-2.5 sm:gap-3.5"
+              >
+                {renderTile(col.items[0], { flexGrow: col.topFlex, flexBasis: 0 })}
+                {renderTile(col.items[1], { flexGrow: col.bottomFlex, flexBasis: 0 })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}

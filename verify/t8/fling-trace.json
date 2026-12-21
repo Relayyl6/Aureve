@@ -1,0 +1,834 @@
+[
+  {
+    "tMs": 0,
+    "offset": -92.8,
+    "velocity": -1856.06,
+    "perSheetAngle": [
+      -4.01,
+      2.75,
+      -2.05,
+      2.88,
+      -2.19,
+      3
+    ],
+    "activeIndex": 0,
+    "swayFill": 0.427,
+    "frozen": false
+  },
+  {
+    "tMs": 50,
+    "offset": -92.8,
+    "velocity": -1856.06,
+    "perSheetAngle": [
+      -4.01,
+      2.75,
+      -2.05,
+      2.88,
+      -2.19,
+      3
+    ],
+    "activeIndex": 0,
+    "swayFill": 0.427,
+    "frozen": false
+  },
+  {
+    "tMs": 100,
+    "offset": -171.1,
+    "velocity": -1565.89,
+    "perSheetAngle": [
+      -4,
+      1.78,
+      -1.35,
+      1.9,
+      -1.51,
+      2.02
+    ],
+    "activeIndex": 0,
+    "swayFill": 0.43,
+    "frozen": false
+  },
+  {
+    "tMs": 150,
+    "offset": -237.15,
+    "velocity": -1321.09,
+    "perSheetAngle": [
+      -3.95,
+      0.45,
+      -1,
+      0.55,
+      -1.16,
+      0.65
+    ],
+    "activeIndex": 0,
+    "swayFill": 0.428,
+    "frozen": false
+  },
+  {
+    "tMs": 200,
+    "offset": -237.15,
+    "velocity": -1321.09,
+    "perSheetAngle": [
+      -3.95,
+      0.45,
+      -1,
+      0.55,
+      -1.16,
+      0.65
+    ],
+    "activeIndex": 0,
+    "swayFill": 0.428,
+    "frozen": false
+  },
+  {
+    "tMs": 250,
+    "offset": -292.88,
+    "velocity": -1114.56,
+    "perSheetAngle": [
+      -3.91,
+      -0.88,
+      -0.9,
+      -0.91,
+      -1.06,
+      -0.84
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.423,
+    "frozen": false
+  },
+  {
+    "tMs": 300,
+    "offset": -413.03,
+    "velocity": -669.29,
+    "perSheetAngle": [
+      -3.41,
+      -3.49,
+      -1.35,
+      -4.06,
+      -1.44,
+      -4.14
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.412,
+    "frozen": false
+  },
+  {
+    "tMs": 350,
+    "offset": -413.03,
+    "velocity": -669.29,
+    "perSheetAngle": [
+      -3.41,
+      -3.49,
+      -1.35,
+      -4.06,
+      -1.44,
+      -4.14
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.412,
+    "frozen": false
+  },
+  {
+    "tMs": 400,
+    "offset": -441.26,
+    "velocity": -564.65,
+    "perSheetAngle": [
+      -3.07,
+      -3.67,
+      -1.52,
+      -4.38,
+      -1.59,
+      -4.52
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.439,
+    "frozen": false
+  },
+  {
+    "tMs": 450,
+    "offset": -485.17,
+    "velocity": -401.9,
+    "perSheetAngle": [
+      -2.23,
+      -3.11,
+      -1.66,
+      -3.94,
+      -1.69,
+      -4.15
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.44,
+    "frozen": false
+  },
+  {
+    "tMs": 500,
+    "offset": -502.13,
+    "velocity": -339.07,
+    "perSheetAngle": [
+      -1.76,
+      -2.52,
+      -1.6,
+      -3.32,
+      -1.62,
+      -3.53
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.405,
+    "frozen": false
+  },
+  {
+    "tMs": 550,
+    "offset": -528.5,
+    "velocity": -241.34,
+    "perSheetAngle": [
+      -0.87,
+      -1.12,
+      -1.26,
+      -1.72,
+      -1.27,
+      -1.9
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.278,
+    "frozen": false
+  },
+  {
+    "tMs": 600,
+    "offset": -538.68,
+    "velocity": -203.61,
+    "perSheetAngle": [
+      -0.5,
+      -0.47,
+      -1.02,
+      -0.92,
+      -1.03,
+      -1.07
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.215,
+    "frozen": false
+  },
+  {
+    "tMs": 650,
+    "offset": -547.27,
+    "velocity": -171.78,
+    "perSheetAngle": [
+      -0.19,
+      0.08,
+      -0.77,
+      -0.22,
+      -0.78,
+      -0.32
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.172,
+    "frozen": false
+  },
+  {
+    "tMs": 700,
+    "offset": -565.78,
+    "velocity": -103.15,
+    "perSheetAngle": [
+      0.29,
+      0.86,
+      -0.11,
+      0.94,
+      -0.12,
+      0.97
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.129,
+    "frozen": false
+  },
+  {
+    "tMs": 750,
+    "offset": -568.08,
+    "velocity": -4.57,
+    "perSheetAngle": [
+      -0.05,
+      0.24,
+      -0.1,
+      0.48,
+      -0.1,
+      0.58
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.121,
+    "frozen": false
+  },
+  {
+    "tMs": 800,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.39,
+      -0.4,
+      -0.12,
+      -0.51,
+      -0.12,
+      -0.52
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 850,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.16,
+      -0.18,
+      -0.02,
+      -0.3,
+      -0.02,
+      -0.35
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 900,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.07,
+      -0.08,
+      0.01,
+      -0.18,
+      0.01,
+      -0.23
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 950,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.13,
+      0.12,
+      0.06,
+      0.11,
+      0.06,
+      0.08
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1000,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.16,
+      0.14,
+      0.06,
+      0.16,
+      0.06,
+      0.14
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1050,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.18,
+      0.15,
+      0.05,
+      0.19,
+      0.05,
+      0.18
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1100,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.17,
+      0.14,
+      0.04,
+      0.19,
+      0.04,
+      0.2
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1150,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.15,
+      0.12,
+      0.03,
+      0.17,
+      0.03,
+      0.19
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1200,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.09,
+      0.05,
+      0,
+      0.1,
+      0,
+      0.12
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1250,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.02,
+      -0.01,
+      -0.02,
+      0.02,
+      -0.01,
+      0.04
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1300,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.02,
+      -0.03,
+      -0.02,
+      -0.02,
+      -0.02,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1350,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.06,
+      -0.05,
+      -0.02,
+      -0.06,
+      -0.02,
+      -0.06
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1400,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.07,
+      -0.06,
+      -0.02,
+      -0.07,
+      -0.02,
+      -0.07
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1450,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.07,
+      -0.05,
+      -0.01,
+      -0.07,
+      -0.02,
+      -0.07
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1500,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.06,
+      -0.03,
+      0,
+      -0.05,
+      -0.01,
+      -0.06
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1550,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.05,
+      -0.02,
+      0,
+      -0.03,
+      0,
+      -0.04
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1600,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.03,
+      0,
+      0,
+      -0.02,
+      0,
+      -0.03
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1650,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.03,
+      0,
+      0,
+      -0.02,
+      0,
+      -0.03
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1700,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.02,
+      0.01,
+      0.01,
+      0,
+      0.01,
+      -0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1750,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1800,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.01,
+      0.02,
+      0.01,
+      0.02,
+      0.01,
+      0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1850,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.02,
+      0.02,
+      0.01,
+      0.02,
+      0.01,
+      0.02
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1900,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.03,
+      0.01,
+      0,
+      0.02,
+      0,
+      0.03
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 1950,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.03,
+      0.01,
+      0,
+      0.02,
+      0,
+      0.02
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2000,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.02,
+      0,
+      0,
+      0,
+      0,
+      0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2050,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0.01,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2100,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      -0.01,
+      0,
+      -0.01,
+      0,
+      -0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2150,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.01,
+      0,
+      0,
+      -0.01,
+      0,
+      -0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2200,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.01,
+      0,
+      0,
+      -0.01,
+      0,
+      -0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2250,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.01,
+      0,
+      0,
+      0,
+      0,
+      -0.01
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2300,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.01,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2350,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      -0.01,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2400,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2450,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2500,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  },
+  {
+    "tMs": 2550,
+    "offset": -570,
+    "velocity": 0,
+    "perSheetAngle": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "activeIndex": 1,
+    "swayFill": 0.12,
+    "frozen": false
+  }
+]

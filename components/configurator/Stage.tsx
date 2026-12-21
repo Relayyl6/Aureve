@@ -1,0 +1,1719 @@
+"use client";
+
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
+import { Compass, Footprints, GripVertical, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import * as THREE from "three";
+import type { DesignState, RoomPack } from "@/lib/configurator/schema";
+import { getTierRenderProfile, type DeviceTier } from "@/lib/configurator/tier";
+import { getRoomCameraBounds, getViewpointPose, type RoomCameraBounds } from "@/lib/configurator/camera";
+import { MATERIALS_BY_ID, type SurfaceId } from "@/lib/scene/catalog";
+import type { MaterialChoice, SceneDocument, SceneObject } from "@/lib/scene/schema";
+import type { SpatialWarning } from "@/lib/scene/spatial";
+import {
+  registerFullSweepCapturer,
+  registerRoomSnapshotCapturer,
+  registerSingleAngleCapturer,
+  setCaptureProgress,
+  type RoomSnapshot,
+} from "@/lib/design-session";
+import { getCachedVaultSnapshots } from "@/lib/snapshot-vault";
+import { useMotionLevel } from "@/lib/motion/useMotionLevel";
+import {
+  GOLD_ACCENT_HEX,
+  getHighlightState,
+  getLightingMood,
+  getProceduralTexture,
+  type ProceduralTextureKind,
+  type RoomTarget,
+} from "@/components/configurator/rooms/ProceduralMaterials";
+import { LivingRoomScene } from "@/components/configurator/rooms/LivingRoomScene";
+import { KitchenScene } from "@/components/configurator/rooms/KitchenScene";
+import { BedroomScene } from "@/components/configurator/rooms/BedroomScene";
+import { DiningRoomScene } from "@/components/configurator/rooms/DiningRoomScene";
+import { CameraRig } from "@/components/configurator/stage/CameraRig";
+import { SceneObjectsLayer } from "@/components/configurator/stage/SceneObjectsLayer";
+import { StudioLights } from "@/components/configurator/stage/StudioLights";
+import { PerfGuard } from "@/components/configurator/stage/PerfGuard";
+
+export type StageProps = {
+  room: RoomPack;
+  state: DesignState;
+  tier: Exclude<DeviceTier, "T3">;
+  selectedTarget: RoomTarget | null;
+  onContextLost: () => void;
+  onSelectTarget: (target: RoomTarget) => void;
+  onHoverTargetChange?: (target: RoomTarget | null) => void;
+  onClearSelection?: () => void;
+  onTierDrop?: (tier: "T2") => void;
+  /** Unified v2 SceneDocument (renders adaptive shell + interactive draggable objects) */
+  sceneDoc?: SceneDocument;
+  /** Baseline architectural/template document used for Before/After edge slider comparison */
+  baselineSceneDoc?: SceneDocument;
+  fitWarnings?: SpatialWarning[];
+  selectedObjectId?: string | null;
+  readOnly?: boolean;
+  onSelectObject?: (id: string) => void;
+  onToggleMovingPart?: (id: string) => void;
+  onBeginDrag?: (id: string) => void;
+  onDragMove?: (id: string, pos: [number, number, number]) => void;
+  onCommitDrag?: (
+    finalPosition?: [number, number, number],
+    finalRotationY?: number,
+  ) => void;
+  onCancelDrag?: () => void;
+  onCommitRotate?: (id: string, rotationY: number) => void;
+  /** Hides mobile touch camera capsule when a bottom sheet/drawer is open */
+  hideNavigationHud?: boolean;
+  /** Surface appearance tone matching global Ivory/Burgundy theme */
+  isDark?: boolean;
+};
+
+const CANVAS_GL_CONFIG = {
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: "high-performance" as const,
+  toneMapping: THREE.ACESFilmicToneMapping,
+  toneMappingExposure: 1.15,
+  outputColorSpace: THREE.SRGBColorSpace,
+};
+
+const SNAPSHOT_WIDTH = 720;
+const SNAPSHOT_HEIGHT = 450;
+const SNAPSHOT_QUALITY = 0.85;
+const SWEEP_CHUNK_SIZE = 3;
+
+type SweepCategory = NonNullable<RoomSnapshot["category"]>;
+
+type SweepCameraPose = {
+  viewpointId: string;
+  label: string;
+  category: SweepCategory;
+  position: readonly [number, number, number];
+  target: readonly [number, number, number];
+  fov: number;
+};
+
+function clampVal(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function clampSweepPose(
+  pose: SweepCameraPose,
+  bounds: RoomCameraBounds,
+  allowHighTarget = false,
+): SweepCameraPose {
+  const px = clampVal(pose.position[0], bounds.cameraX[0] + 0.08, bounds.cameraX[1] - 0.08);
+  const py = clampVal(pose.position[1], bounds.cameraY[0] + 0.05, bounds.cameraY[1] - 0.05);
+  const pz = clampVal(pose.position[2], bounds.cameraZ[0] + 0.08, bounds.cameraZ[1] - 0.08);
+
+  const tx = clampVal(pose.target[0], bounds.targetX[0], bounds.targetX[1]);
+  const ty = clampVal(pose.target[1], bounds.targetY[0], allowHighTarget ? 2.45 : bounds.targetY[1]);
+  const tz = clampVal(pose.target[2], bounds.targetZ[0], bounds.targetZ[1]);
+
+  return {
+    ...pose,
+    position: [px, py, pz],
+    target: [tx, ty, tz],
+  };
+}
+
+function getSweepBounds(
+  roomPackId: string,
+  roomDims?: { widthM: number; depthM: number; heightM: number },
+): RoomCameraBounds {
+  if (!roomDims) return getRoomCameraBounds(roomPackId);
+  const halfW = roomDims.widthM / 2;
+  const halfD = roomDims.depthM / 2;
+  return {
+    targetX: [-Math.max(0.4, halfW - 0.35), Math.max(0.4, halfW - 0.35)],
+    targetY: [0.25, Math.max(1.6, roomDims.heightM - 0.55)],
+    targetZ: [-Math.max(0.4, halfD - 0.35), Math.max(0.4, halfD - 0.35)],
+    cameraX: [-Math.max(0.5, halfW - 0.24), Math.max(0.5, halfW - 0.24)],
+    cameraY: [0.5, Math.max(1.8, roomDims.heightM - 0.22)],
+    cameraZ: [-Math.max(0.5, halfD - 0.24), Math.max(0.5, halfD - 0.24)],
+    minDistance: 1.2,
+    maxDistance: Math.max(5.4, Math.hypot(roomDims.widthM, roomDims.depthM) * 0.92),
+    minPolarAngle: Math.PI * 0.14,
+    maxPolarAngle: Math.PI * 0.49,
+  };
+}
+
+/**
+ * Deterministic 42-Camera Architectural Sweep Generator clamped strictly inside
+ * the active room bounds (adapted to `sceneDoc.room.dimsM` when present) so every
+ * angle sits cleanly inside the room walls:
+ * - 6 Key Named Viewpoints (`category: "key"`)
+ * - 16 Eye-Level 360° Orbit Views (`category: "orbit"`)
+ * - 8 High Architectural Overviews (`category: "overview"`)
+ * - 8 Material & Zone Detail Close-Ups (`category: "detail"`)
+ * - 4 Low Dramatic Diagonal Angles (`category: "detail"`)
+ */
+function buildFullRoomSweepPoses(
+  roomPack: RoomPack,
+  roomDims?: { widthM: number; depthM: number; heightM: number },
+): SweepCameraPose[] {
+  const bounds = getSweepBounds(roomPack.id, roomDims);
+  const poses: SweepCameraPose[] = [];
+  const seenIds = new Set<string>();
+
+  const minX = bounds.cameraX[0] + 0.16;
+  const maxX = bounds.cameraX[1] - 0.16;
+  const minZ = bounds.cameraZ[0] + 0.16;
+  const maxZ = bounds.cameraZ[1] - 0.16;
+  const cx = (bounds.cameraX[0] + bounds.cameraX[1]) / 2;
+  const cz = (bounds.cameraZ[0] + bounds.cameraZ[1]) / 2;
+  const highY = Math.min(2.38, bounds.cameraY[1] - 0.08);
+
+  // 1. 6 Key Named Viewpoints (roomPack viewpoints up to 5 + elevated Overview Plan)
+  const keyFallbackSpecs: Array<{
+    id: string;
+    label: string;
+    position: readonly [number, number, number];
+    target: readonly [number, number, number];
+  }> = [
+    { id: "key-entry", label: "Entry", position: [0.22, 1.62, 2.35], target: [-0.08, 0.85, -0.55] },
+    { id: "key-seating", label: "Seating", position: [1.5, 1.42, 1.65], target: [-0.25, 0.72, -0.65] },
+    { id: "key-window", label: "Window", position: [1.25, 1.48, 1.15], target: [-2.15, 1.25, -0.25] },
+    { id: "key-media", label: "Media wall", position: [-1.35, 1.45, 1.35], target: [2.1, 1.0, -0.2] },
+    { id: "key-corner", label: "Corner", position: [1.95, 1.62, 1.9], target: [-0.55, 0.95, -0.8] },
+  ];
+
+  for (const vp of roomPack.viewpoints) {
+    if (seenIds.has(vp.id)) continue;
+    seenIds.add(vp.id);
+    const resolved = getViewpointPose(roomPack.id, vp.id);
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: vp.id,
+          label: vp.label,
+          category: "key",
+          position: resolved.position,
+          target: resolved.target,
+          fov: 54,
+        },
+        bounds,
+      ),
+    );
+    if (poses.length >= 5) break;
+  }
+
+  for (const fallback of keyFallbackSpecs) {
+    if (poses.length >= 5) break;
+    if (seenIds.has(fallback.id)) continue;
+    seenIds.add(fallback.id);
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: fallback.id,
+          label: fallback.label,
+          category: "key",
+          position: fallback.position,
+          target: fallback.target,
+          fov: 54,
+        },
+        bounds,
+      ),
+    );
+  }
+
+  poses.push(
+    clampSweepPose(
+      {
+        viewpointId: "overview-plan",
+        label: "Overview Plan",
+        category: "key",
+        position: [0.12, 2.52, maxZ - 0.08],
+        target: [0, 0.68, -0.42],
+        fov: 58,
+      },
+      bounds,
+    ),
+  );
+
+  // 2. 16 Eye-Level 360° Orbit Views (every 22.5° around an interior ellipse at y = 1.48m)
+  const orbitRx = (bounds.cameraX[1] - bounds.cameraX[0]) * 0.41;
+  const orbitRz = (bounds.cameraZ[1] - bounds.cameraZ[0]) * 0.39;
+  for (let i = 0; i < 16; i += 1) {
+    const angle = (i * 22.5 * Math.PI) / 180;
+    const sinA = Math.sin(angle);
+    const cosA = Math.cos(angle);
+    const num = String(i + 1).padStart(2, "0");
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: `orbit-${num}`,
+          label: `Orbit ${num}`,
+          category: "orbit",
+          position: [cx + sinA * orbitRx, 1.48, cz + cosA * orbitRz],
+          target: [cx - sinA * 0.65, 1.0, cz - 0.35 - cosA * 0.55],
+          fov: 56,
+        },
+        bounds,
+      ),
+    );
+  }
+
+  // 3. 8 High Architectural Overviews (4 high corners + 4 mid-wall high angles at y = 2.38m)
+  const highOverviews: Array<{
+    id: string;
+    label: string;
+    position: readonly [number, number, number];
+    target: readonly [number, number, number];
+  }> = [
+    { id: "high-corner-ne", label: "High Corner NE", position: [maxX, highY, minZ], target: [-0.28, 0.72, 0.28] },
+    { id: "high-corner-nw", label: "High Corner NW", position: [minX, highY, minZ], target: [0.28, 0.72, 0.28] },
+    { id: "high-corner-se", label: "High Corner SE", position: [maxX, highY, maxZ], target: [-0.28, 0.72, -0.45] },
+    { id: "high-corner-sw", label: "High Corner SW", position: [minX, highY, maxZ], target: [0.28, 0.72, -0.45] },
+    { id: "high-wall-north", label: "North Wall High", position: [0, highY, minZ], target: [0, 0.78, 0.68] },
+    { id: "high-wall-south", label: "South Wall High", position: [0, highY, maxZ], target: [0, 0.78, -0.68] },
+    { id: "high-wall-east", label: "East Wall High", position: [maxX, highY, 0.2], target: [-0.95, 0.8, -0.18] },
+    { id: "high-wall-west", label: "West Wall High", position: [minX, highY, 0.2], target: [0.95, 0.8, -0.18] },
+  ];
+
+  for (const high of highOverviews) {
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: high.id,
+          label: high.label,
+          category: "overview",
+          position: high.position,
+          target: high.target,
+          fov: 58,
+        },
+        bounds,
+      ),
+    );
+  }
+
+  // 4. 8 Material & Zone Detail Close-Ups
+  const detailShots: Array<{
+    id: string;
+    label: string;
+    position: readonly [number, number, number];
+    target: readonly [number, number, number];
+    fov: number;
+    allowHighTarget?: boolean;
+  }> = [
+    {
+      id: "detail-seating-zone",
+      label: "Seating Zone Detail",
+      position: [0.88, 1.18, 0.92],
+      target: [-0.15, 0.74, -0.82],
+      fov: 46,
+    },
+    {
+      id: "detail-feature-wall",
+      label: "Feature Wall Detail",
+      position: [0.05, 1.5, 0.72],
+      target: [0, 1.38, -1.78],
+      fov: 46,
+    },
+    {
+      id: "detail-table-rug",
+      label: "Table & Rug Detail",
+      position: [0.98, 1.1, 1.15],
+      target: [-0.08, 0.36, -0.08],
+      fov: 44,
+    },
+    {
+      id: "detail-window-drapery",
+      label: "Window & Drapery Detail",
+      position: [-0.22, 1.48, 0.52],
+      target: [-2.16, 1.32, -0.18],
+      fov: 46,
+    },
+    {
+      id: "detail-ceiling-lighting",
+      label: "Ceiling & Lighting Detail",
+      position: [0.22, 1.22, 1.65],
+      target: [0, 2.35, -0.32],
+      fov: 54,
+      allowHighTarget: true,
+    },
+    {
+      id: "detail-left-wall-art",
+      label: "Left Wall & Art Detail",
+      position: [0.32, 1.42, 0.22],
+      target: [-2.12, 1.2, -0.88],
+      fov: 46,
+    },
+    {
+      id: "detail-right-corner-plant",
+      label: "Right Corner & Accent Detail",
+      position: [-0.15, 1.32, 0.85],
+      target: [2.05, 0.92, -0.65],
+      fov: 46,
+    },
+    {
+      id: "detail-floor-skirting",
+      label: "Floor & Skirting Detail",
+      position: [1.35, 0.72, 1.45],
+      target: [-0.82, 0.32, -0.95],
+      fov: 45,
+    },
+  ];
+
+  for (const shot of detailShots) {
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: shot.id,
+          label: shot.label,
+          category: "detail",
+          position: shot.position,
+          target: shot.target,
+          fov: shot.fov,
+        },
+        bounds,
+        shot.allowHighTarget,
+      ),
+    );
+  }
+
+  // 5. 4 Low Dramatic Diagonal Angles (y = 0.85m across room diagonals)
+  const lowDiagonals: Array<{
+    id: string;
+    label: string;
+    position: readonly [number, number, number];
+    target: readonly [number, number, number];
+  }> = [
+    {
+      id: "low-diagonal-se",
+      label: "Low Diagonal SE",
+      position: [maxX - 0.08, 0.85, maxZ - 0.08],
+      target: [-0.75, 1.15, -0.95],
+    },
+    {
+      id: "low-diagonal-sw",
+      label: "Low Diagonal SW",
+      position: [minX + 0.08, 0.85, maxZ - 0.08],
+      target: [0.75, 1.15, -0.95],
+    },
+    {
+      id: "low-diagonal-ne",
+      label: "Low Diagonal NE",
+      position: [maxX - 0.08, 0.85, minZ + 0.08],
+      target: [-0.75, 1.12, 0.65],
+    },
+    {
+      id: "low-diagonal-nw",
+      label: "Low Diagonal NW",
+      position: [minX + 0.08, 0.85, minZ + 0.08],
+      target: [0.75, 1.12, 0.65],
+    },
+  ];
+
+  for (const diag of lowDiagonals) {
+    poses.push(
+      clampSweepPose(
+        {
+          viewpointId: diag.id,
+          label: diag.label,
+          category: "detail",
+          position: diag.position,
+          target: diag.target,
+          fov: 54,
+        },
+        bounds,
+      ),
+    );
+  }
+
+  return poses;
+}
+
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 16);
+    }
+  });
+}
+
+function drawCoverSnapshot(
+  sourceCanvas: HTMLCanvasElement,
+  offscreen: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+): string {
+  const srcW = sourceCanvas.width;
+  const srcH = sourceCanvas.height;
+  const srcAspect = srcW / srcH;
+  const dstAspect = SNAPSHOT_WIDTH / SNAPSHOT_HEIGHT;
+  let sx = 0;
+  let sy = 0;
+  let sw = srcW;
+  let sh = srcH;
+  if (srcAspect > dstAspect) {
+    sw = srcH * dstAspect;
+    sx = (srcW - sw) / 2;
+  } else if (srcAspect < dstAspect) {
+    sh = srcW / dstAspect;
+    sy = (srcH - sh) / 2;
+  }
+
+  ctx.fillStyle = "#FAF7F2";
+  ctx.fillRect(0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+  ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+  return offscreen.toDataURL("image/jpeg", SNAPSHOT_QUALITY);
+}
+
+/**
+ * Mounted inside <Canvas> to expose imperative 42-view 3D architectural sweep capture,
+ * fast 4-view key capture, and exact current-angle snapping without disturbing the user's live camera.
+ */
+function MultiAngleSnapshotBridge({
+  roomPack,
+  roomDims,
+}: {
+  roomPack: RoomPack;
+  roomDims?: { widthM: number; depthM: number; heightM: number };
+}) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  const invalidate = useThree((s) => s.invalidate);
+
+  const roomPackRef = useRef<RoomPack>(roomPack);
+  const roomDimsRef = useRef(roomDims);
+  const sweepInFlightRef = useRef<Promise<RoomSnapshot[]> | null>(null);
+
+  useEffect(() => {
+    roomPackRef.current = roomPack;
+  }, [roomPack]);
+
+  useEffect(() => {
+    roomDimsRef.current = roomDims;
+  }, [roomDims]);
+
+  useEffect(() => {
+    const createOffscreenBuffer = () => {
+      if (typeof document === "undefined") return null;
+      const sourceCanvas = gl.domElement;
+      if (!sourceCanvas || sourceCanvas.width === 0 || sourceCanvas.height === 0) {
+        return null;
+      }
+      const offscreen = document.createElement("canvas");
+      offscreen.width = SNAPSHOT_WIDTH;
+      offscreen.height = SNAPSHOT_HEIGHT;
+      const ctx = offscreen.getContext("2d");
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      return { sourceCanvas, offscreen, ctx };
+    };
+
+    const withBalancedCaptureLighting = <T,>(
+      targetPos: readonly [number, number, number],
+      fn: () => T,
+    ): T => {
+      const prevExposure = gl.toneMappingExposure;
+      const bounceFill = new THREE.PointLight("#FFFDF9", 0.7, 16, 1.15);
+      bounceFill.position.set(targetPos[0], Math.min(2.45, targetPos[1] + 0.35), targetPos[2]);
+      scene.add(bounceFill);
+      gl.toneMappingExposure = Math.max(prevExposure, 1.24);
+      try {
+        return fn();
+      } finally {
+        gl.toneMappingExposure = prevExposure;
+        scene.remove(bounceFill);
+        bounceFill.dispose();
+      }
+    };
+
+    const renderPoseToSnapshot = (
+      pose: SweepCameraPose,
+      sourceCanvas: HTMLCanvasElement,
+      offscreen: HTMLCanvasElement,
+      ctx: CanvasRenderingContext2D,
+      capturedAt: string,
+    ): RoomSnapshot => {
+      camera.position.set(pose.position[0], pose.position[1], pose.position[2]);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(pose.target[0], pose.target[1], pose.target[2]);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.fov = pose.fov;
+        camera.updateProjectionMatrix();
+      }
+      camera.updateMatrixWorld(true);
+      withBalancedCaptureLighting(pose.position, () => {
+        gl.render(scene, camera);
+      });
+
+      return {
+        viewpointId: pose.viewpointId,
+        label: pose.label,
+        category: pose.category,
+        dataUrl: drawCoverSnapshot(sourceCanvas, offscreen, ctx),
+        capturedAt,
+      };
+    };
+
+    const captureKeyAngles = async (): Promise<RoomSnapshot[]> => {
+      const buffer = createOffscreenBuffer();
+      if (!buffer) return [];
+
+      const activePack = roomPackRef.current;
+      const keyPoses = buildFullRoomSweepPoses(activePack, roomDimsRef.current).slice(0, 4);
+
+      const prevPosition = camera.position.clone();
+      const prevQuaternion = camera.quaternion.clone();
+      const prevUp = camera.up.clone();
+      const isPerspective = camera instanceof THREE.PerspectiveCamera;
+      const prevFov = isPerspective ? camera.fov : null;
+
+      const capturedAt = new Date().toISOString();
+      const snapshots: RoomSnapshot[] = [];
+
+      try {
+        for (const pose of keyPoses) {
+          snapshots.push(
+            renderPoseToSnapshot(
+              pose,
+              buffer.sourceCanvas,
+              buffer.offscreen,
+              buffer.ctx,
+              capturedAt,
+            ),
+          );
+        }
+      } finally {
+        camera.position.copy(prevPosition);
+        camera.quaternion.copy(prevQuaternion);
+        camera.up.copy(prevUp);
+        if (isPerspective && prevFov !== null) {
+          camera.fov = prevFov;
+          camera.updateProjectionMatrix();
+        }
+        camera.updateMatrixWorld(true);
+        gl.render(scene, camera);
+        invalidate();
+      }
+
+      return snapshots;
+    };
+
+    const captureFullRoomSweep = async (): Promise<RoomSnapshot[]> => {
+      if (sweepInFlightRef.current) {
+        return sweepInFlightRef.current;
+      }
+
+      const task = (async (): Promise<RoomSnapshot[]> => {
+        const buffer = createOffscreenBuffer();
+        if (!buffer) return [];
+
+        const activePack = roomPackRef.current;
+        const poses = buildFullRoomSweepPoses(activePack, roomDimsRef.current);
+        const total = poses.length;
+
+        const prevPosition = camera.position.clone();
+        const prevQuaternion = camera.quaternion.clone();
+        const prevUp = camera.up.clone();
+        const isPerspective = camera instanceof THREE.PerspectiveCamera;
+        const prevFov = isPerspective ? camera.fov : null;
+
+        const capturedAt = new Date().toISOString();
+        const snapshots: RoomSnapshot[] = [];
+
+        setCaptureProgress({
+          active: true,
+          completed: 0,
+          total,
+          label: poses[0]?.label ?? "Preparing camera sweep",
+        });
+
+        try {
+          for (let i = 0; i < total; i += SWEEP_CHUNK_SIZE) {
+            await nextAnimationFrame();
+            const chunkEnd = Math.min(total, i + SWEEP_CHUNK_SIZE);
+            let lastLabel = "";
+
+            for (let j = i; j < chunkEnd; j += 1) {
+              const pose = poses[j];
+              if (!pose) continue;
+              snapshots.push(
+                renderPoseToSnapshot(
+                  pose,
+                  buffer.sourceCanvas,
+                  buffer.offscreen,
+                  buffer.ctx,
+                  capturedAt,
+                ),
+              );
+              lastLabel = pose.label;
+            }
+
+            setCaptureProgress({
+              active: true,
+              completed: snapshots.length,
+              total,
+              label: lastLabel,
+            });
+          }
+        } finally {
+          camera.position.copy(prevPosition);
+          camera.quaternion.copy(prevQuaternion);
+          camera.up.copy(prevUp);
+          if (isPerspective && prevFov !== null) {
+            camera.fov = prevFov;
+            camera.updateProjectionMatrix();
+          }
+          camera.updateMatrixWorld(true);
+          gl.render(scene, camera);
+          invalidate();
+          setCaptureProgress({ active: false, completed: 0, total: 0, label: "" });
+        }
+
+        return snapshots;
+      })();
+
+      sweepInFlightRef.current = task;
+      try {
+        return await task;
+      } finally {
+        if (sweepInFlightRef.current === task) {
+          sweepInFlightRef.current = null;
+        }
+      }
+    };
+
+    const captureCurrentAngle = async (): Promise<RoomSnapshot | null> => {
+      const buffer = createOffscreenBuffer();
+      if (!buffer) return null;
+
+      withBalancedCaptureLighting(
+        [camera.position.x, camera.position.y, camera.position.z],
+        () => {
+          gl.render(scene, camera);
+        },
+      );
+      const dataUrl = drawCoverSnapshot(buffer.sourceCanvas, buffer.offscreen, buffer.ctx);
+      const existingCustomCount = getCachedVaultSnapshots().filter(
+        (s) => s.category === "custom",
+      ).length;
+      const nextNum = existingCustomCount + 1;
+
+      return {
+        viewpointId: `custom-${Date.now().toString(36)}-${nextNum}`,
+        label: `Custom Angle #${nextNum}`,
+        category: "custom",
+        dataUrl,
+        capturedAt: new Date().toISOString(),
+      };
+    };
+
+    const unsubKey = registerRoomSnapshotCapturer(captureKeyAngles);
+    const unsubSweep = registerFullSweepCapturer(captureFullRoomSweep);
+    const unsubSingle = registerSingleAngleCapturer(captureCurrentAngle);
+
+    return () => {
+      unsubKey();
+      unsubSweep();
+      unsubSingle();
+    };
+  }, [camera, gl, invalidate, scene]);
+
+  return null;
+}
+
+type AdaptiveSurfaceStyle = {
+  color: string;
+  roughness: number;
+  metalness: number;
+  textureKind: ProceduralTextureKind;
+  isFluted: boolean;
+};
+
+function resolveAdaptiveSurface(
+  choice: MaterialChoice | undefined,
+  fallback: Omit<AdaptiveSurfaceStyle, "isFluted">,
+): AdaptiveSurfaceStyle {
+  if (!choice) return { ...fallback, isFluted: false };
+  const matDef = MATERIALS_BY_ID.get(choice.materialId);
+  const matId = choice.materialId.toLowerCase();
+  const family = choice.customMaterial?.family ?? matDef?.family;
+
+  let textureKind = fallback.textureKind;
+  if (matId.includes("flut") || matId.includes("slat")) textureKind = "fluted";
+  else if (family === "travertine" || matId.includes("travertine")) textureKind = "travertine";
+  else if (family === "marble" || family === "stone" || matId.includes("marble") || matId.includes("terrazzo")) {
+    textureKind = "marble";
+  } else if (family === "wood") textureKind = "oak";
+  else if (family === "linen" || family === "boucle" || family === "wool-weave") {
+    textureKind = family === "boucle" ? "boucle" : "rug";
+  } else if (family === "plaster") textureKind = "plaster";
+
+  const color =
+    choice.customColor ??
+    choice.tint ??
+    matDef?.defaultHex ??
+    fallback.color;
+  const roughness = choice.customMaterial?.roughness ?? matDef?.roughness ?? fallback.roughness;
+  const metalness = choice.customMaterial?.metalness ?? matDef?.metalness ?? fallback.metalness;
+  const isFluted = matId.includes("flut") || matId.includes("slat") || choice.pattern === "vertical-fluted" || choice.pattern === "acoustic-slats";
+
+  return { color, roughness, metalness, textureKind, isFluted };
+}
+
+/**
+ * Adaptive architectural room envelope matching `sceneDoc.room.dimsM` and `sceneDoc.room.surfaces`.
+ */
+function AdaptiveRoomShell({
+  doc,
+  selectedTarget,
+  hoveredTarget,
+  onSelectTarget,
+  onHoverTarget,
+}: {
+  doc: SceneDocument;
+  selectedTarget: RoomTarget | null;
+  hoveredTarget: RoomTarget | null;
+  onSelectTarget: (target: RoomTarget) => void;
+  onHoverTarget: (target: RoomTarget | null) => void;
+}) {
+  const { widthM, depthM, heightM } = doc.room.dimsM;
+  const halfW = widthM / 2;
+  const halfD = depthM / 2;
+  const skirtH = 0.1;
+
+  const mood = useMemo(
+    () => getLightingMood(doc.lighting.preset, doc.lighting.groups),
+    [doc.lighting.preset, doc.lighting.groups],
+  );
+
+  const floorStyle = resolveAdaptiveSurface(doc.room.surfaces.floor, {
+    color: "#C4A47A",
+    roughness: 0.52,
+    metalness: 0.02,
+    textureKind: "oak",
+  });
+  const wallStyle = resolveAdaptiveSurface(
+    doc.room.surfaces.wall ?? doc.room.surfaces.wall_main,
+    {
+      color: "#FAF9F6",
+      roughness: 0.88,
+      metalness: 0,
+      textureKind: "plaster",
+    },
+  );
+  const featureStyle = resolveAdaptiveSurface(
+    doc.room.surfaces.feature_wall ?? doc.room.surfaces.wall_feature ?? doc.room.surfaces.wall,
+    {
+      color: "#F7F5F0",
+      roughness: 0.86,
+      metalness: 0,
+      textureKind: "plaster",
+    },
+  );
+  const ceilingStyle = resolveAdaptiveSurface(doc.room.surfaces.ceiling, {
+    color: "#FAF7F2",
+    roughness: 0.88,
+    metalness: 0,
+    textureKind: "plaster",
+  });
+
+  const floorTex = useMemo(
+    () =>
+      getProceduralTexture(
+        floorStyle.textureKind,
+        Math.max(1.5, widthM * 0.72),
+        Math.max(1.5, depthM * 0.72),
+      ),
+    [floorStyle.textureKind, widthM, depthM],
+  );
+  const wallTex = useMemo(
+    () =>
+      doc.themeId === "bespoke" && wallStyle.textureKind === "plaster"
+        ? null
+        : getProceduralTexture(wallStyle.textureKind, Math.max(2, widthM * 0.55), 2),
+    [doc.themeId, wallStyle.textureKind, widthM],
+  );
+  const featureTex = useMemo(
+    () =>
+      doc.themeId === "bespoke" && featureStyle.textureKind === "plaster"
+        ? null
+        : getProceduralTexture(
+            featureStyle.textureKind,
+            featureStyle.textureKind === "fluted" ? Math.max(4, widthM * 1.1) : Math.max(2, widthM * 0.55),
+            featureStyle.textureKind === "fluted" ? 1 : 2,
+          ),
+    [doc.themeId, featureStyle.textureKind, widthM],
+  );
+  const ceilingTex = useMemo(
+    () =>
+      doc.themeId === "bespoke" && ceilingStyle.textureKind === "plaster"
+        ? null
+        : getProceduralTexture(ceilingStyle.textureKind, 3, 3),
+    [doc.themeId, ceilingStyle.textureKind],
+  );
+
+  const ceilingMatId = (doc.room.surfaces.ceiling?.materialId ?? "").toLowerCase();
+  const isTrayCeiling =
+    ceilingMatId.includes("tray") ||
+    ceilingMatId.includes("cove") ||
+    ceilingMatId.includes("pop");
+  const isCofferCeiling =
+    ceilingMatId.includes("coffer") ||
+    doc.room.surfaces.ceiling?.pattern === "timber-coffer";
+
+  const hFloor = getHighlightState(selectedTarget, hoveredTarget, "surface", "floor");
+  const hWall = getHighlightState(selectedTarget, hoveredTarget, "surface", "wall");
+  const hFeature = getHighlightState(selectedTarget, hoveredTarget, "surface", "feature_wall");
+  const hCeiling = getHighlightState(selectedTarget, hoveredTarget, "surface", "ceiling");
+
+  const bindSurface = (id: SurfaceId) => ({
+    onClick: (e: { stopPropagation: () => void; delta?: number }) => {
+      e.stopPropagation();
+      if (typeof e.delta === "number" && e.delta > 6) return;
+      onSelectTarget({ kind: "surface", id });
+    },
+    onPointerOver: (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+      onHoverTarget({ kind: "surface", id });
+    },
+    onPointerOut: (e: { stopPropagation: () => void }) => {
+      e.stopPropagation();
+      onHoverTarget(null);
+    },
+  });
+
+  return (
+    <group name={`room__${doc.room.id}`}>
+      {/* Floor */}
+      <group name="surf__floor" {...bindSurface("floor")}>
+        <mesh position={[0, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[widthM, depthM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:floor:${floorStyle.textureKind}`}
+            color={floorStyle.color}
+            map={floorTex}
+            roughness={floorStyle.roughness}
+            metalness={floorStyle.metalness}
+            emissive={hFloor.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+            emissiveIntensity={hFloor.isSelected ? 0.12 : hFloor.isHovered ? 0.06 : 0}
+          />
+        </mesh>
+      </group>
+
+      {/* North Feature Wall */}
+      <group name="surf__feature_wall" {...bindSurface("feature_wall")}>
+        <mesh position={[0, heightM / 2, -halfD]} receiveShadow>
+          <planeGeometry args={[widthM, heightM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:feature:${featureStyle.textureKind}:${featureTex ? "tex" : "plain"}`}
+            color={featureStyle.color}
+            map={featureTex}
+            roughness={featureStyle.roughness}
+            metalness={featureStyle.metalness}
+            emissive={hFeature.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+            emissiveIntensity={hFeature.isSelected ? 0.12 : hFeature.isHovered ? 0.06 : 0}
+          />
+        </mesh>
+        {featureStyle.isFluted && doc.themeId !== "bespoke" && (
+          <group>
+            {Array.from({ length: Math.max(8, Math.round(widthM * 4)) }).map((_, idx, arr) => {
+              const bx = ((idx + 0.5) / arr.length - 0.5) * (widthM - 0.16);
+              return (
+                <mesh
+                  key={idx}
+                  position={[bx, heightM / 2, -halfD + 0.008]}
+                  receiveShadow
+                >
+                  <boxGeometry args={[0.026, heightM - 0.16, 0.014]} />
+                  <meshStandardMaterial
+                    color={featureStyle.color}
+                    roughness={featureStyle.roughness}
+                    metalness={featureStyle.metalness}
+                  />
+                </mesh>
+              );
+            })}
+          </group>
+        )}
+      </group>
+
+      {/* West, East & Cutaway South Perimeter Walls */}
+      <group name="surf__wall" {...bindSurface("wall")}>
+        <mesh position={[-halfW, heightM / 2, 0]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
+          <planeGeometry args={[depthM, heightM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:west:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            color={wallStyle.color}
+            map={wallTex}
+            roughness={wallStyle.roughness}
+            metalness={wallStyle.metalness}
+            emissive={hWall.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+            emissiveIntensity={hWall.isSelected ? 0.12 : hWall.isHovered ? 0.06 : 0}
+          />
+        </mesh>
+        <mesh position={[halfW, heightM / 2, 0]} rotation={[0, -Math.PI / 2, 0]} receiveShadow>
+          <planeGeometry args={[depthM, heightM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:east:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            color={wallStyle.color}
+            map={wallTex}
+            roughness={wallStyle.roughness}
+            metalness={wallStyle.metalness}
+            emissive={hWall.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+            emissiveIntensity={hWall.isSelected ? 0.12 : hWall.isHovered ? 0.06 : 0}
+          />
+        </mesh>
+        <mesh position={[0, heightM / 2, halfD]} rotation={[0, Math.PI, 0]} receiveShadow>
+          <planeGeometry args={[widthM, heightM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:south:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            color={wallStyle.color}
+            map={wallTex}
+            roughness={wallStyle.roughness}
+            metalness={wallStyle.metalness}
+            side={THREE.FrontSide}
+          />
+        </mesh>
+      </group>
+
+      {/* Subtle 10 cm Perimeter Skirting */}
+      <group name="surf__skirting">
+        <mesh position={[0, skirtH / 2, -halfD + 0.01]} receiveShadow>
+          <boxGeometry args={[widthM - 0.02, skirtH, 0.018]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+        </mesh>
+        <mesh position={[-halfW + 0.01, skirtH / 2, 0]} receiveShadow>
+          <boxGeometry args={[0.018, skirtH, depthM - 0.02]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+        </mesh>
+        <mesh position={[halfW - 0.01, skirtH / 2, 0]} receiveShadow>
+          <boxGeometry args={[0.018, skirtH, depthM - 0.02]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+        </mesh>
+      </group>
+
+      {/* Ceiling & Optional POP Cove / Timber Coffer */}
+      <group name="surf__ceiling" {...bindSurface("ceiling")}>
+        <mesh position={[0, heightM, 0]} rotation={[Math.PI / 2, 0, 0]} receiveShadow>
+          <planeGeometry args={[widthM, depthM]} />
+          <meshStandardMaterial
+            key={`${doc.themeId}:ceiling:${ceilingStyle.textureKind}:${ceilingTex ? "tex" : "plain"}`}
+            color={ceilingStyle.color}
+            map={ceilingTex}
+            roughness={ceilingStyle.roughness}
+            emissive={hCeiling.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+            emissiveIntensity={hCeiling.isSelected ? 0.12 : hCeiling.isHovered ? 0.06 : 0}
+          />
+        </mesh>
+
+        {isTrayCeiling && widthM > 2.4 && depthM > 2.4 && (
+          <group>
+            <mesh position={[0, heightM - 0.065, -halfD + 0.28]}>
+              <boxGeometry args={[widthM - 0.02, 0.12, 0.54]} />
+              <meshStandardMaterial color={ceilingStyle.color} roughness={0.86} />
+            </mesh>
+            <mesh position={[0, heightM - 0.065, halfD - 0.28]}>
+              <boxGeometry args={[widthM - 0.02, 0.12, 0.54]} />
+              <meshStandardMaterial color={ceilingStyle.color} roughness={0.86} />
+            </mesh>
+            <mesh position={[-halfW + 0.28, heightM - 0.065, 0]}>
+              <boxGeometry args={[0.54, 0.12, depthM - 1.1]} />
+              <meshStandardMaterial color={ceilingStyle.color} roughness={0.86} />
+            </mesh>
+            <mesh position={[halfW - 0.28, heightM - 0.065, 0]}>
+              <boxGeometry args={[0.54, 0.12, depthM - 1.1]} />
+              <meshStandardMaterial color={ceilingStyle.color} roughness={0.86} />
+            </mesh>
+            {/* Warm indirect cove LED */}
+            {(
+              [
+                [0, heightM - 0.036, -halfD + 0.56, widthM - 1.14, 0.02, 0.018],
+                [0, heightM - 0.036, halfD - 0.56, widthM - 1.14, 0.02, 0.018],
+                [-halfW + 0.56, heightM - 0.036, 0, 0.018, 0.02, depthM - 1.14],
+                [halfW - 0.56, heightM - 0.036, 0, 0.018, 0.02, depthM - 1.14],
+              ] as const
+            ).map(([cx, cy, cz, cw, ch, cd], idx) => (
+              <mesh key={idx} position={[cx, cy, cz]}>
+                <boxGeometry args={[cw, ch, cd]} />
+                <meshStandardMaterial
+                  color="#FFF4DF"
+                  emissive="#FFDFAA"
+                  emissiveIntensity={Math.max(0.2, mood.coveEmissive)}
+                />
+              </mesh>
+            ))}
+          </group>
+        )}
+
+        {isCofferCeiling && (
+          <group>
+            {[-widthM * 0.25, 0, widthM * 0.25].map((bx, idx) => (
+              <mesh key={idx} position={[bx, heightM - 0.045, 0]}>
+                <boxGeometry args={[0.09, 0.08, depthM - 0.1]} />
+                <meshStandardMaterial color="#B89364" roughness={0.56} />
+              </mesh>
+            ))}
+          </group>
+        )}
+      </group>
+    </group>
+  );
+}
+
+const SURFACE_DISPLAY_LABELS: Record<string, string> = {
+  floor: "Flooring",
+  wall: "Main Walls",
+  wall_main: "Main Walls",
+  feature_wall: "Feature Wall",
+  wall_feature: "Feature Wall",
+  ceiling: "Ceiling",
+};
+
+/**
+ * Interactive 3D Studio Stage with `frameloop="demand"` (AGENTS rule 14).
+ * Supports unified v2 `SceneDocument` (adaptive room envelope + draggable/swappable objects + openings)
+ * with graceful fallback to legacy v1 Room scenes when `sceneDoc` is omitted.
+ */
+/**
+ * Inner WebGL guard around R3F <Canvas>: if the browser hits its WebGL context cap
+ * or GPU context creation throws, degrade cleanly to Panorama mode (T3) rather than
+ * crashing the entire /visualise studio route (AGENTS.md rule 15).
+ */
+class CanvasErrorGuard extends Component<
+  { onFallback: () => void; children: ReactNode },
+  { crashed: boolean }
+> {
+  override state = { crashed: false };
+
+  static getDerivedStateFromError(): { crashed: boolean } {
+    return { crashed: true };
+  }
+
+  override componentDidCatch(error: Error): void {
+    console.warn("[Auréve Studio] WebGL canvas degraded to Lighter mode:", error.message);
+    this.props.onFallback();
+  }
+
+  override render(): ReactNode {
+    return this.state.crashed ? null : this.props.children;
+  }
+}
+
+export function Stage({
+  room,
+  state,
+  tier,
+  selectedTarget,
+  onContextLost,
+  onSelectTarget,
+  onHoverTargetChange,
+  onClearSelection,
+  onTierDrop,
+  sceneDoc,
+  baselineSceneDoc,
+  fitWarnings = [],
+  selectedObjectId = null,
+  readOnly = false,
+  onSelectObject,
+  onToggleMovingPart,
+  onBeginDrag,
+  onDragMove,
+  onCommitDrag,
+  onCancelDrag,
+  onCommitRotate,
+  hideNavigationHud = false,
+  isDark: isDarkProp,
+}: StageProps) {
+  const { isReduced } = useMotionLevel();
+  const activePreset = sceneDoc?.lighting.preset ?? state.lighting.preset;
+  const isDark = isDarkProp ?? (activePreset === "evening" || activePreset === "night");
+  const [navMode, setNavMode] = useState<"look" | "walk">("look");
+  const [cameraActionSignal, setCameraActionSignal] = useState<{
+    seq: number;
+    kind: "zoom-in" | "zoom-out" | "reset";
+  } | null>(null);
+  const triggerCameraAction = useCallback((kind: "zoom-in" | "zoom-out" | "reset") => {
+    setCameraActionSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind }));
+  }, []);
+  const [dragActive, setDragActive] = useState(false);
+  const orbitLockRef = useRef<boolean>(false);
+  const [hoveredObject, setHoveredObject] = useState<SceneObject | null>(null);
+  const [hoveredEntry, setHoveredEntry] = useState<{ roomId: string; target: RoomTarget } | null>(
+    null,
+  );
+  const activeRoomId = sceneDoc?.room.id ?? state.roomId;
+  const hoveredTarget = hoveredEntry?.roomId === activeRoomId ? hoveredEntry.target : null;
+
+  // Freeze initial camera config on mount so <Canvas> never resets camera on state updates
+  const [initialCamera] = useState(() => {
+    const pose = getViewpointPose(state.roomId, state.camera.viewpointId);
+    return {
+      position: [pose.position[0], pose.position[1], pose.position[2]] as [number, number, number],
+      fov: 54,
+      near: 0.1,
+      far: 32,
+    };
+  });
+
+  const dpr = useMemo<[number, number]>(() => {
+    const profile = getTierRenderProfile(tier);
+    return [profile.dpr[0], profile.dpr[1]];
+  }, [tier]);
+
+  // Ref-driven DOM hover pill (zero React re-renders on mousemove)
+  const containerRef = useRef<HTMLDivElement>(null);
+  const beforeGroupRef = useRef<THREE.Group>(null);
+  const afterGroupRef = useRef<THREE.Group>(null);
+  const [compareSplit, setCompareSplit] = useState(0);
+  const [isSplitting, setIsSplitting] = useState(false);
+  const hoverPillRef = useRef<HTMLDivElement>(null);
+  const pointerPosRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  });
+
+  // WebGL context-loss listener cleanup
+  const onContextLostRef = useRef(onContextLost);
+  const contextLossCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    onContextLostRef.current = onContextLost;
+  }, [onContextLost]);
+
+  useEffect(() => {
+    return () => {
+      contextLossCleanupRef.current?.();
+      contextLossCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleCanvasCreated = useCallback(({ gl, invalidate }: RootState) => {
+    contextLossCleanupRef.current?.();
+    const canvasEl = gl.domElement;
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      onContextLostRef.current();
+    };
+    canvasEl.addEventListener("webglcontextlost", handleContextLost);
+    contextLossCleanupRef.current = () => {
+      canvasEl.removeEventListener("webglcontextlost", handleContextLost);
+      try {
+        gl.dispose();
+        gl.forceContextLoss();
+      } catch {
+        // Context already released
+      }
+    };
+    invalidate();
+  }, []);
+
+  const handleHoverTarget = useCallback(
+    (target: RoomTarget | null) => {
+      setHoveredEntry(target ? { roomId: activeRoomId, target } : null);
+      if (target) setHoveredObject(null);
+      onHoverTargetChange?.(target);
+    },
+    [activeRoomId, onHoverTargetChange],
+  );
+
+  const handleHoverSceneObject = useCallback(
+    (obj: SceneObject | null, exitedId?: string) => {
+      if (obj) {
+        setHoveredObject(obj);
+        setHoveredEntry(null);
+        onHoverTargetChange?.(obj.slotId ? { kind: "slot", id: obj.slotId } : null);
+        return;
+      }
+      setHoveredObject((prev) => {
+        if (exitedId && prev && prev.id !== exitedId) {
+          return prev;
+        }
+        return null;
+      });
+      onHoverTargetChange?.(null);
+    },
+    [onHoverTargetChange],
+  );
+
+  const hoveredLabel = useMemo(() => {
+    if (hoveredObject) return hoveredObject.label;
+    if (!hoveredTarget) return null;
+    if (hoveredTarget.kind === "surface") {
+      return (
+        room.surfaces.find((s) => s.id === hoveredTarget.id)?.label ??
+        SURFACE_DISPLAY_LABELS[hoveredTarget.id] ??
+        hoveredTarget.id
+      );
+    }
+    return room.slots.find((s) => s.id === hoveredTarget.id)?.label ?? hoveredTarget.id;
+  }, [hoveredObject, hoveredTarget, room]);
+
+  // Keep DOM hover pill synced when hoveredLabel toggles without waiting for next pointermove
+  useEffect(() => {
+    const pill = hoverPillRef.current;
+    if (!pill) return;
+    const { x, y, active } = pointerPosRef.current;
+    if (hoveredLabel && active && !dragActive) {
+      pill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      pill.style.opacity = "1";
+    } else {
+      pill.style.opacity = "0";
+    }
+  }, [hoveredLabel, dragActive]);
+
+  const handlePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType !== "mouse") return;
+      const container = containerRef.current;
+      const pill = hoverPillRef.current;
+      if (!container) return;
+
+      const rect = container.getBoundingClientRect();
+      const rawX = event.clientX - rect.left + 16;
+      const rawY = event.clientY - rect.top + 18;
+      const pillW = pill ? pill.offsetWidth || 220 : 220;
+      const pillH = pill ? pill.offsetHeight || 32 : 32;
+      const clampedX = Math.max(12, Math.min(rawX, Math.max(12, rect.width - pillW - 12)));
+      const clampedY = Math.max(12, Math.min(rawY, Math.max(12, rect.height - pillH - 12)));
+
+      pointerPosRef.current.x = clampedX;
+      pointerPosRef.current.y = clampedY;
+      pointerPosRef.current.active = true;
+
+      if (pill) {
+        pill.style.transform = `translate3d(${clampedX}px, ${clampedY}px, 0)`;
+        pill.style.opacity = hoveredLabel && !dragActive ? "1" : "0";
+      }
+    },
+    [hoveredLabel, dragActive],
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    pointerPosRef.current.active = false;
+    if (hoverPillRef.current) {
+      hoverPillRef.current.style.opacity = "0";
+    }
+  }, []);
+
+  const handlePointerMissed = useCallback(() => {
+    if (!dragActive) {
+      onClearSelection?.();
+    }
+  }, [dragActive, onClearSelection]);
+
+  const renderLegacyRoomScene = () => {
+    const sceneProps = {
+      state,
+      selectedTarget,
+      hoveredTarget,
+      onSelectTarget,
+      onHoverTarget: handleHoverTarget,
+    };
+
+    switch (state.roomId) {
+      case "kitchen-01":
+        return <KitchenScene {...sceneProps} />;
+      case "bedroom-01":
+        return <BedroomScene {...sceneProps} />;
+      case "dining-01":
+        return <DiningRoomScene {...sceneProps} />;
+      case "living-01":
+      default:
+        return <LivingRoomScene {...sceneProps} />;
+    }
+  };
+
+  const activeLighting = sceneDoc ? sceneDoc.lighting : state.lighting;
+  const activeCameraRoomId = sceneDoc ? sceneDoc.room.packId : state.roomId;
+  const activeViewpointId = sceneDoc ? sceneDoc.camera.viewpointId : state.camera.viewpointId;
+  const isSplitActive = Boolean(sceneDoc && compareSplit > 0.005);
+
+  // Build crisp Before document (either user's baseline if customized, or unfurnished bare architectural room)
+  const beforeDoc = useMemo<SceneDocument | undefined>(() => {
+    if (!sceneDoc) return undefined;
+    const base = baselineSceneDoc;
+    const hasCustomDiff =
+      base &&
+      (Object.keys(base.objects).length !== Object.keys(sceneDoc.objects).length ||
+        JSON.stringify(base.room.surfaces) !== JSON.stringify(sceneDoc.room.surfaces) ||
+        base.themeId !== sceneDoc.themeId);
+    if (hasCustomDiff && base) return base;
+    return {
+      ...sceneDoc,
+      themeId: "bespoke",
+      room: {
+        ...sceneDoc.room,
+        surfaces: {
+          floor: { materialId: "oak-natural", pattern: "straight-plank" },
+          wall: { materialId: "plaster-ivory", pattern: "solid" },
+          feature_wall: { materialId: "plaster-ivory", pattern: "solid" },
+          ceiling: { materialId: "plaster-ivory", pattern: "solid" },
+        },
+      },
+      objects: {},
+    };
+  }, [baselineSceneDoc, sceneDoc]);
+
+  const updateCompareFromClientX = useCallback((clientX: number) => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const raw = (clientX - rect.left) / Math.max(1, rect.width);
+    setCompareSplit(Math.max(0, Math.min(0.97, raw)));
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      className="relative h-full w-full select-none"
+      style={{
+        cursor: hoveredObject || hoveredTarget ? "pointer" : "grab",
+      }}
+    >
+      <CanvasErrorGuard onFallback={onContextLost}>
+      <Canvas
+        frameloop="demand"
+        shadows="percentage"
+        dpr={dpr}
+        camera={initialCamera}
+        gl={CANVAS_GL_CONFIG}
+        role="img"
+        aria-label={`Interactive ${sceneDoc?.room.name ?? room.name}. Click any piece to move or style, drag anywhere to look around, or use the Room items list to customise.`}
+        onCreated={handleCanvasCreated}
+        onPointerMissed={handlePointerMissed}
+      >
+        <StudioLights
+          presetId={activeLighting.preset}
+          groups={activeLighting.groups}
+          tier={tier}
+          reducedMotion={isReduced}
+        />
+
+        {sceneDoc ? (
+          <>
+            {isSplitActive && beforeDoc ? (
+              <group ref={beforeGroupRef} name="before_compare_root" visible={false}>
+                <AdaptiveRoomShell
+                  doc={beforeDoc}
+                  selectedTarget={null}
+                  hoveredTarget={null}
+                  onSelectTarget={() => {}}
+                  onHoverTarget={() => {}}
+                />
+                <SceneObjectsLayer
+                  doc={beforeDoc}
+                  fitWarnings={[]}
+                  readOnly
+                />
+              </group>
+            ) : null}
+
+            <group ref={afterGroupRef} name="after_active_root">
+              <AdaptiveRoomShell
+                doc={sceneDoc}
+                selectedTarget={selectedTarget}
+                hoveredTarget={hoveredTarget}
+                onSelectTarget={onSelectTarget}
+                onHoverTarget={handleHoverTarget}
+              />
+              <SceneObjectsLayer
+                doc={sceneDoc}
+                fitWarnings={fitWarnings}
+                selectedObjectId={selectedObjectId}
+                hoveredObjectId={hoveredObject?.id ?? null}
+                readOnly={readOnly}
+                orbitLockRef={orbitLockRef}
+                onSelectObject={onSelectObject}
+                onToggleMovingPart={onToggleMovingPart}
+                onHoverObject={handleHoverSceneObject}
+                onBeginDrag={onBeginDrag}
+                onDragMove={onDragMove}
+                onCommitDrag={onCommitDrag}
+                onCancelDrag={onCancelDrag}
+                onCommitRotate={onCommitRotate}
+                onDragActiveChange={setDragActive}
+              />
+            </group>
+
+            {isSplitActive ? (
+              <SplitComparePass
+                split={compareSplit}
+                beforeGroupRef={beforeGroupRef}
+                afterGroupRef={afterGroupRef}
+              />
+            ) : null}
+          </>
+        ) : (
+          renderLegacyRoomScene()
+        )}
+
+        <CameraRig
+          roomId={activeCameraRoomId}
+          viewpointId={activeViewpointId}
+          selectedTarget={selectedTarget}
+          hoveredTarget={hoveredTarget}
+          state={state}
+          reducedMotion={isReduced}
+          dragActive={dragActive || isSplitting}
+          orbitLockRef={orbitLockRef}
+          roomDims={sceneDoc?.room.dimsM}
+          openings={sceneDoc?.room.openings}
+          selectedObjectId={selectedObjectId}
+          navMode={navMode}
+          cameraActionSignal={cameraActionSignal}
+        />
+
+        <MultiAngleSnapshotBridge
+          roomPack={room}
+          roomDims={sceneDoc?.room.dimsM}
+        />
+
+        <PerfGuard tier={tier} onTierDrop={onTierDrop} />
+      </Canvas>
+      </CanvasErrorGuard>
+
+      {/* Left-Edge Seamless Before / After Vertical Comparison Hairline & Handle */}
+      {sceneDoc ? (
+        <div
+          aria-hidden={false}
+          className="pointer-events-none fixed inset-y-0 left-0 right-0 z-[19]"
+        >
+          {/* Floating BEFORE / AFTER badges when dragged rightward */}
+          {compareSplit > 0.04 ? (
+            <>
+              <span
+                style={{ left: `max(12px, calc(${(compareSplit * 100).toFixed(2)}% - 84px))` }}
+                className="glass-surface-stage fixed top-[calc(var(--studio-top,72px)+64px)] rounded-full px-3 py-1 font-mono text-[10px] font-medium tracking-[0.16em] uppercase shadow-sm"
+              >
+                Before
+              </span>
+              <span
+                style={{ left: `min(calc(100% - 88px), calc(${(compareSplit * 100).toFixed(2)}% + 14px))` }}
+                className="glass-surface-stage fixed top-[calc(var(--studio-top,72px)+64px)] rounded-full px-3 py-1 font-mono text-[10px] font-medium tracking-[0.16em] uppercase shadow-sm"
+              >
+                After
+              </span>
+            </>
+          ) : null}
+
+          <div
+            style={{
+              left: compareSplit <= 0.005 ? "10px" : `${(compareSplit * 100).toFixed(2)}%`,
+            }}
+            className="pointer-events-none fixed top-[calc(var(--studio-top,72px)+14px)] bottom-[82px] -translate-x-1/2 md:bottom-6"
+          >
+            {/* Full-height subtle vertical dividing hairline */}
+            <div
+              className={`mx-auto h-full w-[1.5px] ${
+                compareSplit > 0.005
+                  ? "bg-[var(--gold-400)] shadow-[0_0_12px_rgba(200,155,84,0.65)]"
+                  : isDark
+                    ? "bg-[var(--gold-400)]/45"
+                    : "bg-[#6E4F22]/38"
+              }`}
+            />
+
+            {/* Tactile cursor/finger drag handle parked cleanly at left edge -> drag right to reveal Before/After */}
+            <div
+              role="slider"
+              tabIndex={0}
+              aria-label="Before and After comparison slider — drag right to compare"
+              aria-valuemin={0}
+              aria-valuemax={97}
+              aria-valuenow={Math.round(compareSplit * 100)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setCompareSplit((prev) => Math.min(0.95, (prev <= 0.02 ? 0.5 : prev + 0.06)));
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setCompareSplit((prev) => (prev <= 0.08 ? 0 : prev - 0.06));
+                } else if (e.key === "Escape") {
+                  setCompareSplit(0);
+                }
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                setIsSplitting(true);
+                updateCompareFromClientX(e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (!isSplitting) return;
+                e.stopPropagation();
+                updateCompareFromClientX(e.clientX);
+              }}
+              onPointerUp={(e) => {
+                if (!isSplitting) return;
+                e.stopPropagation();
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // Ignore if capture released
+                }
+                setIsSplitting(false);
+                if (compareSplit < 0.03) setCompareSplit(0);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setCompareSplit((prev) => (prev > 0.05 ? 0 : 0.5));
+              }}
+              className={`glass-surface-stage glass-surface-interactive pointer-events-auto absolute top-1/2 flex -translate-y-1/2 cursor-ew-resize select-none items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-medium tracking-[0.12em] uppercase shadow-md transition-colors ${
+                compareSplit <= 0.015 ? "left-0 -translate-x-[6px]" : "left-1/2 -translate-x-1/2"
+              } ${isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"}`}
+              title="Drag right to compare Before / After (double-click to toggle)"
+            >
+              <GripVertical size={12} aria-hidden="true" className="opacity-75" />
+              <span>{compareSplit <= 0.015 ? "Before" : "Before / After"}</span>
+              {compareSplit <= 0.015 ? <span aria-hidden="true">›</span> : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Ref-driven floating desktop hover pill (zero React re-renders on mousemove) */}
+      <div
+        ref={hoverPillRef}
+        aria-hidden="true"
+        style={{ opacity: 0, transform: "translate3d(0px, 0px, 0px)" }}
+        className={`pointer-events-none absolute top-0 left-0 z-20 hidden items-center gap-2 rounded-full border border-[var(--gold-400)] bg-[var(--ivory-50)]/95 px-3.5 py-1.5 text-xs font-medium text-[var(--burgundy-800)] shadow-[var(--shadow-sheet)] backdrop-blur-sm will-change-transform md:inline-flex ${
+          isReduced ? "" : "transition-opacity duration-150"
+        }`}
+      >
+        <span className="h-1.5 w-1.5 rounded-full bg-[var(--gold-700)]" aria-hidden="true" />
+        <span className="text-[11px] font-normal text-[var(--ink-muted)]">
+          {hoveredObject ? "Click to move & style ·" : "Click to restyle ·"}
+        </span>
+        <span>{hoveredLabel ?? ""}</span>
+      </div>
+
+      {/* Mobile (< md) Thumb Camera Capsule: switch between 1-finger Look / Floor Walk + 1-tap Zoom & Reset */}
+      <div
+        role="toolbar"
+        aria-label="Mobile 3D camera controls"
+        data-glass-tone={isDark ? "dark" : "light"}
+        className={`glass-surface-stage fixed right-2.5 bottom-[126px] z-20 flex flex-col items-center gap-1 rounded-full p-1 transition-opacity duration-150 md:hidden ${
+          isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
+        } ${hideNavigationHud ? "pointer-events-none opacity-0" : "pointer-events-auto"}`}
+      >
+        <button
+          type="button"
+          aria-pressed={navMode === "look"}
+          onClick={() => setNavMode("look")}
+          aria-label="Look around mode (1-finger orbit)"
+          title="Look"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+            navMode === "look"
+              ? "bg-[#4A0E1E] text-[#FAF9F6] [[data-surface=dark]_&]:bg-[#E8C98F] [[data-surface=dark]_&]:text-[#16050B]"
+              : "hover:bg-current/10"
+          }`}
+        >
+          <Compass size={16} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          aria-pressed={navMode === "walk"}
+          onClick={() => setNavMode("walk")}
+          aria-label="Walk across floor mode (1-finger glide)"
+          title="Walk"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+            navMode === "walk"
+              ? "bg-[#4A0E1E] text-[#FAF9F6] [[data-surface=dark]_&]:bg-[#E8C98F] [[data-surface=dark]_&]:text-[#16050B]"
+              : "hover:bg-current/10"
+          }`}
+        >
+          <Footprints size={15} aria-hidden="true" />
+        </button>
+        <span aria-hidden="true" className="my-0.5 h-px w-5 bg-current/15" />
+        <button
+          type="button"
+          onClick={() => triggerCameraAction("zoom-in")}
+          aria-label="Step closer"
+          title="Closer"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
+        >
+          <ZoomIn size={15} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => triggerCameraAction("zoom-out")}
+          aria-label="Step back"
+          title="Wider"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
+        >
+          <ZoomOut size={15} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={() => triggerCameraAction("reset")}
+          aria-label="Recentre room view"
+          title="Recentre"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Subtle studio orbit hint (xl+ only so tablet viewpoint dock never collides) */}
+      <div className="pointer-events-none absolute right-4 bottom-4 z-10 hidden rounded-full border border-[rgb(43_26_31_/_0.14)] bg-[var(--ivory-50)]/85 px-3 py-1 text-[11px] text-[var(--ink-muted)] backdrop-blur-sm xl:block">
+        Click any piece to move or style · Drag anywhere to look around
+      </div>
+    </div>
+  );
+}
+
+function SplitComparePass({
+  split,
+  beforeGroupRef,
+  afterGroupRef,
+}: {
+  split: number;
+  beforeGroupRef: { current: THREE.Group | null };
+  afterGroupRef: { current: THREE.Group | null };
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+
+  useEffect(() => {
+    invalidate();
+  }, [split, invalidate]);
+
+  useFrame(({ gl, scene, camera, size }) => {
+    const clamped = Math.max(0, Math.min(1, split));
+    const splitPx = Math.round(clamped * size.width);
+    const rightW = Math.max(0, size.width - splitPx);
+    const prevAutoClear = gl.autoClear;
+    gl.autoClear = false;
+    gl.clear();
+
+    gl.setScissorTest(true);
+    if (splitPx > 0) {
+      gl.setScissor(0, 0, splitPx, size.height);
+      if (beforeGroupRef.current) beforeGroupRef.current.visible = true;
+      if (afterGroupRef.current) afterGroupRef.current.visible = false;
+      gl.render(scene, camera);
+    }
+    if (rightW > 0) {
+      gl.setScissor(splitPx, 0, rightW, size.height);
+      if (beforeGroupRef.current) beforeGroupRef.current.visible = false;
+      if (afterGroupRef.current) afterGroupRef.current.visible = true;
+      gl.render(scene, camera);
+    }
+    gl.setScissorTest(false);
+    if (beforeGroupRef.current) beforeGroupRef.current.visible = false;
+    if (afterGroupRef.current) afterGroupRef.current.visible = true;
+    gl.autoClear = prevAutoClear;
+  }, 1);
+
+  return null;
+}
