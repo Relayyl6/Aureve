@@ -1047,6 +1047,7 @@ export class CurvedGalleryController {
   private fpsAccum = 0;
   private currentFps = 60;
   private lastTelemetryEmit = 0;
+  private paused = false;
   private disposed = false;
   private pendingImages: HTMLImageElement[] = [];
 
@@ -1476,8 +1477,21 @@ export class CurvedGalleryController {
     }
   }
 
+  public setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      return;
+    }
+    this.lastTime = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
   public resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, this.isTouch ? 1.5 : 2);
+    const isCompact = this.isTouch || (this.canvas.clientWidth || 1024) < 768;
+    const dpr = Math.min(window.devicePixelRatio || 1, isCompact ? 1.25 : 2);
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -1502,7 +1516,7 @@ export class CurvedGalleryController {
     this.cancelIntro();
     if (this.state === "WALKING") {
       const isNarrowViewport = (this.canvas.clientWidth || 1024) < 768;
-      const wheelScale = isNarrowViewport ? 0.62 : 1.0;
+      const wheelScale = isNarrowViewport ? 1.15 : 1.0;
       const maxDelta = GALLERY_MOTION.hallway.maxStepDeltaPerWheel * wheelScale;
       const stepDelta = clamp(
         deltaY * GALLERY_MOTION.hallway.wheelSensitivity * wheelScale,
@@ -1567,15 +1581,15 @@ export class CurvedGalleryController {
       }
       if (this.state === "WALKING") {
         // Support both horizontal grab-and-pull along the curved wall AND vertical touch/pointer forward scroll.
-        // Keep touch/mobile travel measured (~0.56x desktop) so narrow screens feel smooth rather than slippery.
+        // Give mobile touch responsive stride & glide across narrow viewports so walking feels brisk.
         const isCompact = isTouchPointer || (this.canvas.clientWidth || 1024) < 768;
-        const speedScale = isCompact ? 0.56 : 1.0;
+        const speedScale = isTouchPointer ? 1.65 : isCompact ? 1.35 : 1.0;
         const useVertical = isTouchPointer && Math.abs(dy) > Math.abs(dx);
         const rawDelta = useVertical
           ? dy * GALLERY_MOTION.hallway.dragSensitivity
           : -dx * GALLERY_MOTION.hallway.dragSensitivity;
         const delta = rawDelta * speedScale;
-        const maxVel = GALLERY_MOTION.hallway.maxDragVelocity * speedScale;
+        const maxVel = GALLERY_MOTION.hallway.maxDragVelocity * (isTouchPointer ? 1.5 : speedScale);
         this.walkTarget += delta;
         this.dragVelocity = clamp(delta, -maxVel, maxVel);
       }
@@ -2415,7 +2429,7 @@ export class CurvedGalleryController {
   }
 
   private loop = (now: number): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) return;
     const dt = clamp((now - this.lastTime) / 1000, 0.001, 0.05);
     this.lastTime = now;
 

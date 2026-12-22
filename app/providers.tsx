@@ -34,7 +34,9 @@ let activeLenis: LenisLike | null = null;
 
 function MarketingLenis({ active }: { active: boolean }) {
   useEffect(() => {
-    if (!active) return;
+    if (!active || typeof window === "undefined") return;
+    // Let touch devices use hardware-native scrolling without a continuous JS RAF loop
+    if (!window.matchMedia("(pointer: fine)").matches) return;
     let disposed = false;
     let rafId = 0;
 

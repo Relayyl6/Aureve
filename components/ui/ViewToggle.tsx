@@ -26,13 +26,14 @@ export function ViewToggle({
     <div
       role="group"
       aria-label="View mode"
-      className={`inline-flex rounded-full border p-0.5 backdrop-blur-sm ${border} ${className}`}
+      className={`inline-flex shrink-0 flex-nowrap items-center rounded-full border p-0.5 backdrop-blur-sm ${border} ${className}`}
     >
       <button
         type="button"
+        aria-label="Gallery"
         aria-pressed={view === "gallery"}
         onClick={() => onChange("gallery")}
-        className={`min-h-[36px] rounded-full px-4 font-micro text-[11px] transition-colors ${
+        className={`inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 font-micro text-[11px] transition-colors sm:min-h-[36px] sm:px-4 ${
           view === "gallery"
             ? isDark
               ? "bg-[var(--ivory-50)] text-[var(--burgundy-950)]"
@@ -42,13 +43,26 @@ export function ViewToggle({
               : "text-[var(--ink-muted)] hover:text-[var(--burgundy-800)]"
         }`}
       >
-        Gallery
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          aria-hidden="true"
+        >
+          <path d="M2.5 13.5V7.5a5.5 5.5 0 0 1 11 0v6" />
+          <path d="M5.5 13.5V8.5a2.5 2.5 0 0 1 5 0v5" />
+        </svg>
+        <span className="hidden sm:inline">Gallery</span>
       </button>
       <button
         type="button"
+        aria-label="List"
         aria-pressed={view === "list"}
         onClick={() => onChange("list")}
-        className={`min-h-[36px] rounded-full px-4 font-micro text-[11px] transition-colors ${
+        className={`inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 font-micro text-[11px] transition-colors sm:min-h-[36px] sm:px-4 ${
           view === "list"
             ? isDark
               ? "bg-[var(--ivory-50)] text-[var(--burgundy-950)]"
@@ -58,7 +72,21 @@ export function ViewToggle({
               : "text-[var(--ink-muted)] hover:text-[var(--burgundy-800)]"
         }`}
       >
-        List
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          aria-hidden="true"
+        >
+          <rect x="2.2" y="2.5" width="4.8" height="4.8" rx="1" />
+          <rect x="9" y="2.5" width="4.8" height="4.8" rx="1" />
+          <rect x="2.2" y="9" width="4.8" height="4.8" rx="1" />
+          <rect x="9" y="9" width="4.8" height="4.8" rx="1" />
+        </svg>
+        <span className="hidden sm:inline">List</span>
       </button>
     </div>
   );

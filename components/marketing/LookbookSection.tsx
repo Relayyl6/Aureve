@@ -162,6 +162,8 @@ export function LookbookSection() {
 
   const offsetPxRef = useRef(0);
   const headerRightRef = useRef<number | null>(null);
+  const vwRef = useRef(1440);
+  const isInViewRef = useRef(false);
   const pendingRecycleSpanRef = useRef(0);
   const isRecyclingRef = useRef(false);
   const isPausedRef = useRef(false);
@@ -173,6 +175,7 @@ export function LookbookSection() {
 
   useEffect(() => {
     const measureHeader = () => {
+      vwRef.current = window.innerWidth || 1440;
       const rect = headerRef.current?.getBoundingClientRect();
       headerRightRef.current = rect ? rect.right : null;
     };
@@ -180,6 +183,23 @@ export function LookbookSection() {
     window.addEventListener("resize", measureHeader);
     void document.fonts?.ready?.then(measureHeader);
     return () => window.removeEventListener("resize", measureHeader);
+  }, []);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      isInViewRef.current = true;
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) isInViewRef.current = entry.isIntersecting;
+      },
+      { rootMargin: "260px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
   }, []);
 
   const promoteColumnsFromBuffer = useCallback(() => {
@@ -222,10 +242,12 @@ export function LookbookSection() {
         decodedBufferRef.current.push(...immediateSlice);
         promoteColumnsFromBuffer();
 
-        void Promise.all(immediateSlice.map((item) => preloadAndDecodeImage(item.imageSrc)));
+        void Promise.all(
+          immediateSlice.map((item) => preloadAndDecodeImage(resolveImgSrc(item.imageSrc))),
+        );
         for (let i = 12; i < data.items.length; i += 4) {
           const wave = data.items.slice(i, i + 4);
-          await Promise.all(wave.map((item) => preloadAndDecodeImage(item.imageSrc)));
+          await Promise.all(wave.map((item) => preloadAndDecodeImage(resolveImgSrc(item.imageSrc))));
           const stamped: DecodedItem[] = wave.map((item) => ({
             ...item,
             uid: `${item.id}-${++uidCounterRef.current}`,
@@ -238,7 +260,7 @@ export function LookbookSection() {
 
       for (let i = 0; i < data.items.length; i += 4) {
         const wave = data.items.slice(i, i + 4);
-        await Promise.all(wave.map((item) => preloadAndDecodeImage(item.imageSrc)));
+        await Promise.all(wave.map((item) => preloadAndDecodeImage(resolveImgSrc(item.imageSrc))));
         const stamped: DecodedItem[] = wave.map((item) => ({
           ...item,
           uid: `${item.id}-${++uidCounterRef.current}`,
@@ -268,7 +290,7 @@ export function LookbookSection() {
     const track = trackRef.current;
     if (!track) return;
 
-    const vw = window.innerWidth || 1440;
+    const vw = vwRef.current || window.innerWidth || 1440;
     const isMobile = vw < 640;
     const gap = isMobile ? 10 : 14;
     const padLeft = isMobile ? 12 : 20;
@@ -314,7 +336,7 @@ export function LookbookSection() {
     const track = trackRef.current;
     if (!track) return;
 
-    const vw = window.innerWidth || 1440;
+    const vw = vwRef.current || window.innerWidth || 1440;
     const isMobile = vw < 640;
     const gap = isMobile ? 10 : 14;
 
@@ -370,13 +392,15 @@ export function LookbookSection() {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
 
+      if (!isInViewRef.current) return;
+
       if (
         !isReduced &&
         !isPausedRef.current &&
         !dragRef.current.active &&
         columnsRef.current.length > 0
       ) {
-        offsetPxRef.current += dt * 52;
+        offsetPxRef.current += dt * (vwRef.current < 640 ? 44 : 52);
         syncTrack();
       } else if (columnsRef.current.length > 0) {
         syncTrack();
@@ -463,6 +487,9 @@ export function LookbookSection() {
     }
   };
 
+  const resolveImgSrc = (src: string) =>
+    vwRef.current < 640 ? src.replace("w=960&q=78", "w=520&q=72") : src;
+
   const renderTile = (item: DecodedItem, flexBasisStyle?: React.CSSProperties) => (
     <Link
       key={item.uid}
@@ -478,10 +505,10 @@ export function LookbookSection() {
       className="group relative flex min-h-0 flex-1 overflow-hidden rounded-[12px] bg-[var(--surface-media)]"
     >
       <img
-        src={item.imageSrc}
+        src={resolveImgSrc(item.imageSrc)}
         alt={item.label}
-        loading="eager"
-        decoding="sync"
+        loading="lazy"
+        decoding="async"
         draggable={false}
         className="h-full w-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.04]"
       />

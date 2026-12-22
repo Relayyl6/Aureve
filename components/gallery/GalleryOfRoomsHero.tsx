@@ -164,6 +164,7 @@ export function GalleryOfRoomsHero({
   const chipPosRef = useRef({ x: 0, y: 0, targetX: 0, targetY: 0, initialized: false });
   const initialSlugRef = useRef<string | null>(null);
   const lastPageScrollTsRef = useRef(0);
+  const [heroInView, setHeroInView] = useState(true);
   const nightMode = appearance === "burgundy";
 
   const openCollectionBySeriesId = (seriesId: string) => {
@@ -298,6 +299,24 @@ export function GalleryOfRoomsHero({
   useEffect(() => {
     controllerRef.current?.setReducedMotion(isReduced);
   }, [isReduced]);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setHeroInView(entry.isIntersecting);
+      },
+      { threshold: 0.01 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    controllerRef.current?.setPaused(!heroInView || view === "list" || collectionTheme !== null);
+  }, [heroInView, view, collectionTheme]);
 
   // T6: Smooth 1 - exp(-dt * 14) pointer-following chip loop writing transform straight to DOM
   useEffect(() => {
@@ -485,16 +504,17 @@ export function GalleryOfRoomsHero({
       }`}
     >
       {/* Top HUD Bar: Desktop H1 badge (left) + Studio Overview / Back pill (top-right); Mobile H1 stays sr-only unless focused */}
-      <div className={`pointer-events-none absolute inset-x-0 top-[66px] z-30 flex items-center justify-between gap-2.5 px-4 md:top-[84px] md:px-7 ${hudMotion}`}>
+      <div className={`pointer-events-none absolute inset-x-0 top-[68px] z-30 flex flex-nowrap items-center justify-between gap-2 px-4 md:top-[84px] md:px-7 ${hudMotion}`}>
         <div className="flex min-w-0 items-center gap-2">
           {isFocusedMode && view === "gallery" ? (
             <button
               type="button"
               onClick={handleUnfocus}
-              className={`pointer-events-auto inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 font-micro text-[10.5px] tracking-[0.14em] uppercase transition-colors ${glassPill}`}
+              className={`pointer-events-auto inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 font-micro text-[10.5px] tracking-[0.14em] uppercase transition-colors sm:min-h-[36px] sm:px-3.5 ${glassPill}`}
             >
               <span aria-hidden="true">←</span>
-              <span>Back to hallway</span>
+              <span className="sm:hidden">Hallway</span>
+              <span className="hidden sm:inline">Back to hallway</span>
             </button>
           ) : null}
 
@@ -680,7 +700,7 @@ export function GalleryOfRoomsHero({
 
         {/* Responsive 2-line Monospace Hint: Below top toggle row on mobile (< md), Bottom-right above Studio overview on desktop (>= md) */}
         <p
-          className={`pointer-events-none absolute top-[110px] left-4 z-30 whitespace-pre-line font-mono text-[9.5px] leading-[1.55] tracking-[0.11em] uppercase sm:text-[10.5px] md:top-auto md:right-7 md:bottom-[82px] md:left-auto md:text-right md:text-[11px] md:leading-[1.85] md:tracking-[0.12em] ${
+          className={`pointer-events-none absolute top-[116px] left-4 z-30 whitespace-pre-line font-mono text-[9.5px] leading-[1.55] tracking-[0.11em] uppercase sm:top-[118px] sm:text-[10.5px] md:top-auto md:right-7 md:bottom-[82px] md:left-auto md:text-right md:text-[11px] md:leading-[1.85] md:tracking-[0.12em] ${
             nightMode ? "text-white/65" : "text-[#2A0C16]/68"
           } ${hudMotion}`}
         >
