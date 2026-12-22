@@ -334,8 +334,8 @@ export function Footer() {
           />
 
           {/* Row 2: Refined Architectural Colophon — Copyright · Studio Location · Maker Signature */}
-          <div className="flex flex-col gap-3 text-[11.5px] sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[#4E343D] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/68">
+          <div className="flex flex-col items-center gap-2.5 text-center text-[11.5px] sm:flex-row sm:items-center sm:justify-between sm:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[#4E343D] sm:justify-start [[data-appearance=burgundy]_&]:text-[#FAF9F6]/68">
               <span className="font-medium text-[#2A0C16]/90 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/88">
                 © {year} {copy.footer.legalPrefix}
               </span>

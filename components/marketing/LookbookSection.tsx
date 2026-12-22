@@ -162,6 +162,7 @@ export function LookbookSection() {
 
   const offsetPxRef = useRef(0);
   const headerRightRef = useRef<number | null>(null);
+  const headerBottomOffsetRef = useRef<number | null>(null);
   const vwRef = useRef(1440);
   const isInViewRef = useRef(false);
   const pendingRecycleSpanRef = useRef(0);
@@ -177,7 +178,9 @@ export function LookbookSection() {
     const measureHeader = () => {
       vwRef.current = window.innerWidth || 1440;
       const rect = headerRef.current?.getBoundingClientRect();
+      const secRect = sectionRef.current?.getBoundingClientRect();
       headerRightRef.current = rect ? rect.right : null;
+      headerBottomOffsetRef.current = rect && secRect ? rect.bottom - secRect.top : null;
     };
     measureHeader();
     window.addEventListener("resize", measureHeader);
@@ -303,7 +306,13 @@ export function LookbookSection() {
       headerRightRef.current ?? vw * (isMobile ? 0.56 : 0.44);
     const fadeStart = headerRight + (isMobile ? 44 : 110);
     const fadeEnd = headerRight - (isMobile ? 24 : 36);
-    const shrinkRatio = isMobile ? 0.28 : 0.16;
+    // On mobile, match the exact clearance just below "The / Lookbook" (+14px) so shortened tiles sit cleanly beneath the title with no awkward blank gap.
+    const trackH = track.clientHeight || window.innerHeight || 760;
+    const mobileClearance =
+      headerBottomOffsetRef.current !== null ? headerBottomOffsetRef.current + 14 : 172;
+    const shrinkRatio = isMobile
+      ? Math.max(0.14, Math.min(0.24, (mobileClearance - 12) / Math.max(360, trackH)))
+      : 0.16;
 
     const children = track.children;
     let logicalX = padLeft;
