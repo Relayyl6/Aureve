@@ -21,9 +21,9 @@ type ThumbnailSlotPos = 1 | 2 | 3;
 const CHAIR_VIEWS = [
   {
     id: "hero",
-    label: "Cognac leather & walnut lounge chair",
+    label: "Tufted ivory velvet armchair",
     src: "/images/contact/chair-hero.png",
-    alt: "Sculpted cognac leather and espresso walnut Auréve lounge armchair",
+    alt: "Sculpted tufted ivory velvet Auréve lounge armchair with turned legs",
   },
   {
     id: "angle-1",

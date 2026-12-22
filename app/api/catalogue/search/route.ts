@@ -6,6 +6,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
+const CACHE_HEADERS = {
+  "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
+};
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id")?.trim();
@@ -15,7 +19,7 @@ export async function GET(request: Request) {
     if (!item) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
-    return NextResponse.json({ item });
+    return NextResponse.json({ item }, { headers: CACHE_HEADERS });
   }
 
   const q = searchParams.get("q") ?? "";
@@ -31,9 +35,12 @@ export async function GET(request: Request) {
     limit,
   });
 
-  return NextResponse.json({
-    items: result.items,
-    totalInVault: result.totalInVault,
-    storage: result.storage,
-  });
+  return NextResponse.json(
+    {
+      items: result.items,
+      totalInVault: result.totalInVault,
+      storage: result.storage,
+    },
+    { headers: CACHE_HEADERS },
+  );
 }

@@ -8,9 +8,10 @@ import { AppearanceToggle } from "@/components/layout/AppearanceToggle";
 import { countDesignItems, useActiveDesignState, useAppearanceMode } from "@/lib/design-session";
 import { useMotionLevel } from "@/lib/motion/useMotionLevel";
 
-const CommandPalette = lazy(() =>
-  import("@/components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette })),
-);
+const loadCommandPalette = () =>
+  import("@/components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette }));
+
+const CommandPalette = lazy(loadCommandPalette);
 
 const DesignDrawer = lazy(() =>
   import("@/components/configurator/DesignDrawer").then((m) => ({ default: m.DesignDrawer })),
@@ -71,9 +72,17 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
   }, [isStudio]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCommandPalette();
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        void loadCommandPalette();
         setPaletteOpen((prev) => !prev);
       } else if (e.key === "Escape" && menuOpen) {
         setMenuOpen(false);
@@ -152,7 +161,12 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
               type="button"
               data-search-trigger="true"
               aria-expanded={paletteOpen}
-              onClick={() => setPaletteOpen((prev) => !prev)}
+              onPointerEnter={() => void loadCommandPalette()}
+              onFocus={() => void loadCommandPalette()}
+              onClick={() => {
+                void loadCommandPalette();
+                setPaletteOpen((prev) => !prev);
+              }}
               aria-label="Search rooms, items, and materials (Ctrl K)"
               data-glass-tone={glassTone}
               className={`${pillBase} min-w-[40px] justify-center gap-2 px-0 text-xs sm:min-w-0 sm:px-4`}
@@ -236,7 +250,20 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
       ) : null}
 
       {paletteOpen ? (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div
+              role="dialog"
+              aria-label="Loading search"
+              className="fixed inset-x-3 top-20 z-[101] mx-auto max-w-[400px] overflow-hidden rounded-[22px] border border-[rgba(255,255,255,0.65)] bg-[rgba(255,255,255,0.92)] p-4 shadow-[0_24px_60px_rgba(32,14,19,0.18)] backdrop-blur-2xl sm:left-auto sm:right-6"
+            >
+              <div className="flex items-center gap-2.5 border-b border-black/10 pb-3 text-sm opacity-60">
+                <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-current/30" />
+                <span>Opening search…</span>
+              </div>
+            </div>
+          }
+        >
           <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         </Suspense>
       ) : null}

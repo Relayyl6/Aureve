@@ -2397,24 +2397,24 @@ function CatalogObjectSilhouette({
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
           </BeveledBox>
           {/* Plush individual rounded seat cushions */}
-          <BeveledBox args={[w * 0.3, 0.17, d * 0.5]} radius={0.038} castShadow receiveShadow position={[0.02, 0.28, -d * 0.14]}>
+          <BeveledBox args={[w * 0.31, 0.17, d * 0.48]} radius={0.038} castShadow receiveShadow position={[0, 0.28, -d * 0.14]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          <BeveledBox args={[w * 0.3, 0.17, d * 0.5]} radius={0.038} castShadow receiveShadow position={[w * 0.33, 0.28, -d * 0.14]}>
+          <BeveledBox args={[w * 0.31, 0.17, d * 0.48]} radius={0.038} castShadow receiveShadow position={[w * 0.32, 0.28, -d * 0.14]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          <BeveledBox args={[w * 0.34, 0.17, d * 0.84]} radius={0.038} castShadow receiveShadow position={[-w * 0.32, 0.28, d * 0.06]}>
+          <BeveledBox args={[w * 0.33, 0.17, d * 0.82]} radius={0.038} castShadow receiveShadow position={[-w * 0.32, 0.28, d * 0.05]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          {/* Chamfered backrest, sculpted arm & throw cushions */}
-          <BeveledBox args={[w, 0.54, 0.2]} radius={0.04} castShadow receiveShadow position={[0, 0.48, -d * 0.42]}>
+          {/* Chamfered backrest, sculpted arm & throw cushions seated on deck */}
+          <BeveledBox args={[w * 0.98, 0.54, 0.19]} radius={0.04} castShadow receiveShadow position={[0, 0.48, -d * 0.41]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          <BeveledBox args={[0.16, 0.44, d * 0.56]} radius={0.034} castShadow position={[w * 0.46, 0.36, -d * 0.18]}>
+          <BeveledBox args={[0.15, 0.44, d * 0.54]} radius={0.034} castShadow position={[w * 0.45, 0.36, -d * 0.18]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          {[-w * 0.28, w * 0.28].map((px, i) => (
-            <BeveledBox key={i} args={[0.38, 0.3, 0.12]} radius={0.036} castShadow position={[px, 0.47, -d * 0.28]} rotation={[-0.18, i === 0 ? 0.08 : -0.08, 0]}>
+          {[-w * 0.28, w * 0.26].map((px, i) => (
+            <BeveledBox key={i} args={[0.36, 0.28, 0.11]} radius={0.036} castShadow position={[px, 0.45, -d * 0.28]} rotation={[-0.18, i === 0 ? 0.08 : -0.08, 0]}>
               <meshStandardMaterial color="#DFD5C5" roughness={0.9} />
             </BeveledBox>
           ))}
@@ -2450,17 +2450,23 @@ function CatalogObjectSilhouette({
               <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
             </BeveledBox>
           ))}
+          {/* Fluted velvet channel back strictly inside depth bound */}
           {Array.from({ length: 7 }).map((_, i) => {
-            const rx = ((i - 3) / 3) * (w * 0.38);
+            const rx = ((i - 3) / 3) * (w * 0.37);
             return (
-              <mesh key={i} castShadow position={[rx, 0.54, -d * 0.38]}>
-                <cylinderGeometry args={[w * 0.062, w * 0.062, 0.52, 14]} />
+              <mesh key={i} castShadow position={[rx, 0.54, -d * 0.34]}>
+                <cylinderGeometry args={[Math.min(0.11, w * 0.052), Math.min(0.11, w * 0.052), 0.52, 14]} />
                 <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
               </mesh>
             );
           })}
+          {[-w * 0.28, w * 0.28].map((px, i) => (
+            <BeveledBox key={i} args={[0.34, 0.26, 0.1]} radius={0.032} castShadow position={[px, 0.48, -d * 0.2]} rotation={[-0.16, i === 0 ? 0.1 : -0.1, 0]}>
+              <meshStandardMaterial color="#EFE7DA" roughness={0.88} />
+            </BeveledBox>
+          ))}
           {[-w / 2 + 0.09, w / 2 - 0.09].map((ax, i) => (
-            <BeveledBox key={i} args={[0.18, 0.52, d]} radius={0.038} castShadow position={[ax, 0.48, 0]}>
+            <BeveledBox key={i} args={[0.18, 0.52, d * 0.96]} radius={0.038} castShadow position={[ax, 0.48, 0]}>
               <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
             </BeveledBox>
           ))}
@@ -2484,14 +2490,24 @@ function CatalogObjectSilhouette({
               <meshStandardMaterial color={legMat.color} roughness={legMat.roughness} metalness={legMat.metalness} />
             </mesh>
           ))}
-          <BeveledBox args={[w, 0.2, d - 0.04]} radius={0.032} castShadow receiveShadow position={[0, 0.25, 0.02]}>
+          <BeveledBox args={[w * 0.98, 0.18, d * 0.92]} radius={0.032} castShadow receiveShadow position={[0, 0.24, 0.02]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
           </BeveledBox>
-          <BeveledBox args={[w, 0.44, 0.18]} radius={0.036} castShadow position={[0, 0.52, -d * 0.37]}>
+          {[-w * 0.21, w * 0.21].map((cx, i) => (
+            <BeveledBox key={i} args={[w * 0.4, 0.11, d * 0.72]} radius={0.03} castShadow position={[cx, 0.36, 0.05]}>
+              <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
+            </BeveledBox>
+          ))}
+          <BeveledBox args={[w * 0.98, 0.44, 0.17]} radius={0.036} castShadow position={[0, 0.52, -d * 0.37]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
+          {[-w * 0.26, w * 0.26].map((px, i) => (
+            <BeveledBox key={i} args={[0.32, 0.26, 0.1]} radius={0.032} castShadow position={[px, 0.49, -d * 0.22]} rotation={[-0.16, i === 0 ? 0.12 : -0.12, 0]}>
+              <meshStandardMaterial color="#EFE7DA" roughness={0.9} />
+            </BeveledBox>
+          ))}
           {[-w / 2 + 0.07, w / 2 - 0.07].map((ax, i) => (
-            <BeveledBox key={i} args={[0.14, 0.3, d - 0.04]} radius={0.03} castShadow position={[ax, 0.42, 0]}>
+            <BeveledBox key={i} args={[0.14, 0.32, d * 0.92]} radius={0.03} castShadow position={[ax, 0.42, 0]}>
               <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
             </BeveledBox>
           ))}
@@ -2499,42 +2515,62 @@ function CatalogObjectSilhouette({
       );
     }
 
-    // sofa_curved_boucle — sculpted beveled horseshoe base, plush curved cushion deck & thick extruded curved crescent backrest
+    // sofa_curved_boucle — elliptical-bounded crescent base, plush deck & backrest strictly inside w × d bounds
+    const outerR = w * 0.48;
+    const innerR = w * 0.34;
+    const zEllipScale = Math.max(0.38, Math.min(1, (d * 0.48) / outerR));
+
     return (
       <group>
-        <mesh castShadow position={[0, 0.01, 0.04]} geometry={getBeveledDiscGeometry(w * 0.44, 0.09, 0.014)}>
+        <mesh
+          castShadow
+          position={[0, 0.01, 0]}
+          scale={[1, 1, zEllipScale]}
+          geometry={getBeveledDiscGeometry(w * 0.44, 0.09, 0.014)}
+        >
           <meshStandardMaterial color={legMat.color} map={legMat.map} roughness={legMat.roughness} metalness={legMat.metalness} />
         </mesh>
-        <mesh castShadow receiveShadow position={[0, 0.1, 0.05]} geometry={getBeveledDiscGeometry(w * 0.47, 0.26, 0.036)}>
-          <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
-        </mesh>
-        {/* Continuous extruded thick curved horseshoe backrest wrap */}
         <mesh
           castShadow
           receiveShadow
-          position={[0, 0.26, 0.04]}
-          geometry={getCurvedShellGeometry(w * 0.48, w * 0.34, Math.PI * 0.92, 0.48, 0.026)}
+          position={[0, 0.1, 0]}
+          scale={[1, 1, zEllipScale]}
+          geometry={getBeveledDiscGeometry(outerR, 0.26, 0.036)}
+        >
+          <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
+        </mesh>
+        {/* Continuous extruded thick curved horseshoe backrest wrap scaled strictly to fit depth */}
+        <mesh
+          castShadow
+          receiveShadow
+          position={[0, 0.26, 0]}
+          scale={[1, 1, zEllipScale]}
+          geometry={getCurvedShellGeometry(outerR, innerR, Math.PI * 0.92, 0.48, 0.026)}
         >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
         </mesh>
-        {/* Layered non-intersecting backrest scatter cushions & front brass-ochre accent lumbar */}
+        {/* Layered non-intersecting pillows nestled directly against the inner curved backrest & on top of the seat */}
         {([-0.58, 0.58] as const).map((ang, i) => (
           <BeveledBox
             key={i}
-            args={[0.35, 0.30, 0.10]}
-            radius={0.036}
+            args={[0.35, 0.28, 0.10]}
+            radius={0.034}
             castShadow
-            position={[Math.sin(ang) * w * 0.31, 0.45, -Math.cos(ang) * d * 0.24 + 0.04]}
+            position={[
+              Math.sin(ang) * innerR * 0.86,
+              0.44,
+              -Math.cos(ang) * innerR * 0.86 * zEllipScale,
+            ]}
             rotation={[-0.14, -ang, 0]}
           >
             <meshStandardMaterial color="#EFE9DE" roughness={0.9} />
           </BeveledBox>
         ))}
         <BeveledBox
-          args={[0.31, 0.25, 0.09]}
-          radius={0.034}
+          args={[0.32, 0.24, 0.09]}
+          radius={0.032}
           castShadow
-          position={[0, 0.43, -d * 0.10]}
+          position={[0, 0.41, -innerR * 0.66 * zEllipScale]}
           rotation={[-0.22, 0, 0]}
         >
           <meshStandardMaterial color="#C99A63" roughness={0.86} />

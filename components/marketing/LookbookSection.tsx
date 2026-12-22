@@ -335,7 +335,10 @@ export function LookbookSection() {
           );
           if (nextCol) {
             isRecyclingRef.current = true;
-            pendingRecycleSpanRef.current += itemSpan;
+            const shrinkRatio = isMobile ? 0.18 : 0.16;
+            // Subtract exact visually occupied span (outer slot span minus shrunk column shift)
+            // so removing cols[0] causes 0.00px horizontal/scale discontinuity for columns 1..N.
+            pendingRecycleSpanRef.current += itemSpan - baseFirstW * shrinkRatio;
             columnsRef.current = [...columnsRef.current.slice(1), nextCol];
             setColumns(columnsRef.current);
             if (decodedBufferRef.current.length < LOW_BUFFER_ITEMS && !fetchingRef.current) {

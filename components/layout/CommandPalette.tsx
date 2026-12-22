@@ -112,7 +112,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         .finally(() => {
           if (!controller.signal.aborted) setVaultSearching(false);
         });
-    }, 280);
+    }, 150);
 
     return () => {
       clearTimeout(timer);
