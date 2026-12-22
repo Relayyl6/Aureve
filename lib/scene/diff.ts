@@ -1,12 +1,27 @@
 import type { MaterialChoice, SceneDocument, SceneObject } from "@/lib/scene/schema";
+import { getMaterialById } from "@/lib/scene/catalog";
 import { setBespokeEditCount } from "@/lib/design-session";
 
+export type StoredBespokePick = {
+  id: string;
+  focusKind: "surface" | "object";
+  focusTargetId: string;
+  title: string;
+  materialSummary: string;
+  swatchHex?: string;
+  zoneLabel: string;
+};
+
 const BESPOKE_TARGETS_KEY = "aureve:bespoke-targets";
+const BESPOKE_PICKS_KEY = "aureve:bespoke-picks";
 const BESPOKE_EVENT = "aureve:bespoke-targets-change";
 const EMPTY_BESPOKE: string[] = [];
+const EMPTY_PICKS: StoredBespokePick[] = [];
 
 let cachedRaw: string | null = null;
 let cachedList: string[] = EMPTY_BESPOKE;
+let cachedPicksRaw: string | null = null;
+let cachedPicks: StoredBespokePick[] = EMPTY_PICKS;
 
 export function readStoredBespokeTargetIds(): string[] {
   if (typeof window === "undefined") return EMPTY_BESPOKE;
@@ -24,6 +39,28 @@ export function readStoredBespokeTargetIds(): string[] {
   }
 }
 
+export function readStoredBespokePicks(): StoredBespokePick[] {
+  if (typeof window === "undefined") return EMPTY_PICKS;
+  try {
+    const raw = window.localStorage.getItem(BESPOKE_PICKS_KEY);
+    if (!raw) return EMPTY_PICKS;
+    if (raw === cachedPicksRaw) return cachedPicks;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return EMPTY_PICKS;
+    cachedPicksRaw = raw;
+    cachedPicks = parsed.filter(
+      (v): v is StoredBespokePick =>
+        Boolean(v) &&
+        typeof v === "object" &&
+        typeof (v as StoredBespokePick).id === "string" &&
+        typeof (v as StoredBespokePick).title === "string",
+    );
+    return cachedPicks;
+  } catch {
+    return EMPTY_PICKS;
+  }
+}
+
 export function saveActiveBespokeTargets(ids: string[]): void {
   if (typeof window === "undefined") return;
   try {
@@ -35,6 +72,35 @@ export function saveActiveBespokeTargets(ids: string[]): void {
     cachedRaw = unique.length === 0 ? null : serialized;
     cachedList = unique.length === 0 ? EMPTY_BESPOKE : unique;
     setBespokeEditCount(unique.length);
+    window.dispatchEvent(new Event(BESPOKE_EVENT));
+  } catch {
+    // Storage blocked
+  }
+}
+
+export function saveActiveBespokePicks(picks: StoredBespokePick[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const ids = Array.from(new Set(picks.map((p) => p.id)));
+    const serializedPicks = JSON.stringify(picks);
+    const serializedIds = JSON.stringify(ids);
+    if (serializedPicks === cachedPicksRaw && serializedIds === cachedRaw) return;
+    if (picks.length === 0) {
+      window.localStorage.removeItem(BESPOKE_PICKS_KEY);
+      window.localStorage.removeItem(BESPOKE_TARGETS_KEY);
+      cachedPicksRaw = null;
+      cachedPicks = EMPTY_PICKS;
+      cachedRaw = null;
+      cachedList = EMPTY_BESPOKE;
+    } else {
+      window.localStorage.setItem(BESPOKE_PICKS_KEY, serializedPicks);
+      window.localStorage.setItem(BESPOKE_TARGETS_KEY, serializedIds);
+      cachedPicksRaw = serializedPicks;
+      cachedPicks = picks;
+      cachedRaw = serializedIds;
+      cachedList = ids;
+    }
+    setBespokeEditCount(picks.length);
     window.dispatchEvent(new Event(BESPOKE_EVENT));
   } catch {
     // Storage blocked
@@ -138,4 +204,114 @@ export function computeBespokeTargetIds(
   }
 
   return changed;
+}
+
+function surfaceDisplayTitle(key: string): string {
+  switch (key) {
+    case "floor":
+      return "Flooring";
+    case "wall":
+    case "wall_main":
+      return "Main Walls";
+    case "feature_wall":
+    case "wall_feature":
+      return "Feature Wall";
+    case "ceiling":
+      return "Ceiling";
+    default:
+      return key.replace(/_/g, " ");
+  }
+}
+
+function categoryZoneLabel(category: string): string {
+  const c = category.toLowerCase();
+  if (c === "sofa" || c === "chair" || c === "footrest") return "Seating & Lounge";
+  if (
+    c === "chandelier" ||
+    c === "pendant" ||
+    c === "flush-light" ||
+    c === "floor-lamp" ||
+    c === "table-lamp" ||
+    c === "wall-sconce"
+  ) {
+    return "Lighting & Atmosphere";
+  }
+  if (
+    c === "coffee-table" ||
+    c === "dining-table" ||
+    c === "desk" ||
+    c === "shelf" ||
+    c === "storage" ||
+    c === "media-unit" ||
+    c === "wardrobe" ||
+    c === "kitchen-island" ||
+    c === "cabinetry" ||
+    c === "bed" ||
+    c === "bedside-table"
+  ) {
+    return "Tables & Storage";
+  }
+  return "Textiles, Art & Fixtures";
+}
+
+/**
+ * Computes rich summaries for every surface or furniture piece the user intentionally
+ * added, swapped, resized, moved, opened, or restyled relative to the baseline room,
+ * so the "My design" drawer outside /visualise displays the exact same custom picks
+ * counted in the header badge.
+ */
+export function computeBespokePicks(
+  doc: SceneDocument,
+  baselineDoc: SceneDocument | null | undefined,
+): StoredBespokePick[] {
+  if (!baselineDoc) return [];
+
+  const picks: StoredBespokePick[] = [];
+  const seenSurfaces = new Set<string>();
+
+  for (const [sKey, sChoice] of Object.entries(doc.room.surfaces) as Array<
+    [keyof SceneDocument["room"]["surfaces"], MaterialChoice]
+  >) {
+    if (!surfaceChanged(sChoice, baselineDoc.room.surfaces[sKey])) continue;
+    const canonical =
+      sKey === "wall_main" ? "wall" : sKey === "wall_feature" ? "feature_wall" : sKey;
+    if (seenSurfaces.has(canonical)) continue;
+    seenSurfaces.add(canonical);
+    const matDef = getMaterialById(sChoice.materialId);
+    const hex = sChoice.customColor ?? sChoice.tint ?? matDef?.defaultHex;
+    picks.push({
+      id: sKey,
+      focusKind: "surface",
+      focusTargetId: canonical,
+      title: surfaceDisplayTitle(sKey),
+      materialSummary: matDef?.name ?? sChoice.materialId,
+      swatchHex: hex,
+      zoneLabel: "Architectural Shell",
+    });
+  }
+
+  for (const obj of Object.values(doc.objects)) {
+    const baseObj = baselineDoc.objects[obj.id];
+    if (!objectChanged(obj, baseObj) || !obj.visible) continue;
+    const partEntries = Object.values(obj.parts);
+    const firstPart = partEntries[0];
+    const matNames = Array.from(
+      new Set(
+        partEntries
+          .map((p) => getMaterialById(p.materialId)?.name ?? p.materialId)
+          .filter(Boolean),
+      ),
+    );
+    picks.push({
+      id: obj.id,
+      focusKind: "object",
+      focusTargetId: obj.slotId ?? obj.id,
+      title: obj.label,
+      materialSummary: matNames.join(" · ") || "Studio finish",
+      swatchHex: firstPart?.customColor ?? firstPart?.tint,
+      zoneLabel: categoryZoneLabel(obj.category),
+    });
+  }
+
+  return picks;
 }

@@ -1,6 +1,6 @@
 import { createStore, useStore, type StoreApi } from "zustand";
 import { saveActiveDesignState } from "@/lib/design-session";
-import { computeBespokeTargetIds, saveActiveBespokeTargets } from "@/lib/scene/diff";
+import { computeBespokePicks, saveActiveBespokePicks } from "@/lib/scene/diff";
 import { LIVING_01_LIGHTING_PRESETS, type LightGroupId } from "@/lib/configurator/lighting";
 import {
   applyFloorPlanTemplate,
@@ -894,7 +894,7 @@ export function createSceneStore(options?: {
   if (shouldPersist && typeof window !== "undefined") {
     store.subscribe((state, prevState) => {
       if (state.doc !== prevState.doc || state.baselineDoc !== prevState.baselineDoc) {
-        saveActiveBespokeTargets(computeBespokeTargetIds(state.doc, state.baselineDoc));
+        saveActiveBespokePicks(computeBespokePicks(state.doc, state.baselineDoc));
       }
     });
   }

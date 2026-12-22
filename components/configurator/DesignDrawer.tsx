@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -21,7 +23,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { QrHandoff } from "@/components/configurator/QrHandoff";
+const QrHandoff = lazy(() =>
+  import("@/components/configurator/QrHandoff").then((m) => ({ default: m.QrHandoff })),
+);
 import { WhatsAppButton } from "@/components/marketing/WhatsAppButton";
 import { buildBom, type BomLine } from "@/lib/configurator/bom";
 import { copy } from "@/lib/copy";
@@ -77,10 +81,13 @@ import {
 import {
   BESPOKE_EVENT,
   computeBespokeTargetIds,
+  readStoredBespokePicks,
   readStoredBespokeTargetIds,
+  type StoredBespokePick,
 } from "@/lib/scene/diff";
 
 const EMPTY_STORED_BESPOKE: string[] = [];
+const EMPTY_STORED_PICKS: StoredBespokePick[] = [];
 function subscribeStoredBespoke(cb: () => void) {
   if (typeof window === "undefined") return () => {};
   window.addEventListener("storage", cb);
@@ -457,6 +464,11 @@ export function DesignDrawer({
     readStoredBespokeTargetIds,
     () => EMPTY_STORED_BESPOKE,
   );
+  const storedBespokePicks = useSyncExternalStore(
+    subscribeStoredBespoke,
+    readStoredBespokePicks,
+    () => EMPTY_STORED_PICKS,
+  );
 
   const projectedFromSceneDoc = useMemo(
     () => (sceneDoc ? projectSceneDocumentToDesignState(sceneDoc) : null),
@@ -737,6 +749,62 @@ export function DesignDrawer({
     [groupedZones],
   );
 
+  // All derived spec memos MUST live above any early return so hook count stays invariant across open/close.
+  const flatSpecRows = useMemo(
+    () =>
+      SPEC_ZONE_META.flatMap((meta) =>
+        groupedZones[meta.key].map((row) => ({ ...row, zoneLabel: meta.label })),
+      ),
+    [groupedZones],
+  );
+  const bespokeTargetSet = useMemo(() => {
+    const ids =
+      sceneDoc && baselineSceneDoc
+        ? computeBespokeTargetIds(sceneDoc, baselineSceneDoc)
+        : storedBespokeIds;
+    return new Set(ids);
+  }, [baselineSceneDoc, sceneDoc, storedBespokeIds]);
+  const bespokeRows = useMemo(() => {
+    if (sceneDoc) {
+      return flatSpecRows.filter(
+        (row) => bespokeTargetSet.has(row.id) || bespokeTargetSet.has(row.focusTargetId),
+      );
+    }
+    if (storedBespokePicks.length > 0) {
+      return storedBespokePicks.map((p) => ({
+        id: p.id,
+        focusKind: p.focusKind,
+        focusTargetId: p.focusTargetId,
+        title: p.title,
+        materialSummary: p.materialSummary,
+        finishName: resolveFinishName(p.swatchHex),
+        swatchHex: p.swatchHex,
+        zoneLabel: p.zoneLabel,
+      }));
+    }
+    const matched = flatSpecRows.filter(
+      (row) => bespokeTargetSet.has(row.id) || bespokeTargetSet.has(row.focusTargetId),
+    );
+    if (matched.length > 0 || storedBespokeIds.length === 0) return matched;
+    return storedBespokeIds.map((id) => ({
+      id,
+      focusKind: "object" as const,
+      focusTargetId: id,
+      title: humanizeInternalId(id) || "Custom studio piece",
+      materialSummary: "Customised in 3D studio",
+      finishName: null,
+      swatchHex: undefined,
+      zoneLabel: "Bespoke Edit",
+    }));
+  }, [bespokeTargetSet, flatSpecRows, sceneDoc, storedBespokeIds, storedBespokePicks]);
+  const baselineRows = useMemo(
+    () =>
+      flatSpecRows.filter(
+        (row) => !bespokeTargetSet.has(row.id) && !bespokeTargetSet.has(row.focusTargetId),
+      ),
+    [bespokeTargetSet, flatSpecRows],
+  );
+
   if (!rendered) return null;
 
   const isShown = visible;
@@ -948,33 +1016,6 @@ export function DesignDrawer({
   const secondaryBtn = isDark
     ? "border-[#F2ECE2]/30 bg-transparent text-[#F2ECE2] hover:bg-[#F2ECE2]/10"
     : "border-[#1E1418]/24 bg-transparent text-[#2A0C16] hover:bg-[#1E1418]/5";
-  const flatSpecRows = useMemo(
-    () =>
-      SPEC_ZONE_META.flatMap((meta) =>
-        groupedZones[meta.key].map((row) => ({ ...row, zoneLabel: meta.label })),
-      ),
-    [groupedZones],
-  );
-  const bespokeTargetSet = useMemo(() => {
-    const ids = sceneDoc && baselineSceneDoc
-      ? computeBespokeTargetIds(sceneDoc, baselineSceneDoc)
-      : storedBespokeIds;
-    return new Set(ids);
-  }, [baselineSceneDoc, sceneDoc, storedBespokeIds]);
-  const bespokeRows = useMemo(
-    () =>
-      flatSpecRows.filter(
-        (row) => bespokeTargetSet.has(row.id) || bespokeTargetSet.has(row.focusTargetId),
-      ),
-    [bespokeTargetSet, flatSpecRows],
-  );
-  const baselineRows = useMemo(
-    () =>
-      flatSpecRows.filter(
-        (row) => !bespokeTargetSet.has(row.id) && !bespokeTargetSet.has(row.focusTargetId),
-      ),
-    [bespokeTargetSet, flatSpecRows],
-  );
   const customBriefCount = bespokeRows.length + snapshots.length + (customArtUrl ? 1 : 0);
 
   return (
@@ -1639,7 +1680,9 @@ export function DesignDrawer({
 
       {qrOpen ? (
         <div className="relative z-[60]">
-          <QrHandoff open={qrOpen} url={shareUrl} onClose={() => setQrOpen(false)} />
+          <Suspense fallback={null}>
+            <QrHandoff open={qrOpen} url={shareUrl} onClose={() => setQrOpen(false)} />
+          </Suspense>
         </div>
       ) : null}
     </div>

@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
+import { Check, Copy } from "lucide-react";
 import { Backdrop } from "@/components/ui/Backdrop";
 import { PillButton } from "@/components/ui/PillButton";
 import { copy } from "@/lib/copy";
@@ -11,55 +13,69 @@ type QrHandoffProps = {
   onClose: () => void;
 };
 
+type ScannableQrSvg = {
+  viewBoxSize: number;
+  pathData: string;
+};
+
+const QUIET_ZONE = 4;
+
 /**
- * Generates a deterministic 21×21 visual QR-style matrix with standard finder patterns
- * seeded from the target URL (visual hand-off placeholder; Phase 3 pairs with real-size AR).
+ * Encodes `targetUrl` into a genuine ISO/IEC 18004 scannable QR code SVG path
+ * (Error Correction Level M + 4-module white quiet zone for instant iOS/Android camera scanning).
  */
-function buildDeterministicMatrix(seedText: string): boolean[][] {
-  const size = 21;
-  const grid = Array.from({ length: size }, () => Array.from({ length: size }, () => false));
+function buildScannableQrSvg(targetUrl: string): ScannableQrSvg {
+  const safeUrl = targetUrl.trim() || "https://aureve.studio/visualise";
+  const qr = QRCode.create(safeUrl, { errorCorrectionLevel: "M" });
+  const size = qr.modules.size;
+  const data = qr.modules.data;
 
-  const drawFinder = (ox: number, oy: number) => {
-    for (let y = 0; y < 7; y++) {
-      for (let x = 0; x < 7; x++) {
-        const border = x === 0 || x === 6 || y === 0 || y === 6;
-        const inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-        const row = grid[oy + y];
-        if (row) row[ox + x] = border || inner;
-      }
-    }
-  };
-  drawFinder(0, 0);
-  drawFinder(size - 7, 0);
-  drawFinder(0, size - 7);
-
-  let hash = 2166136261;
-  for (let i = 0; i < seedText.length; i++) {
-    hash ^= seedText.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-
+  const commands: string[] = [];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const inFinder =
-        (x < 8 && y < 8) || (x >= size - 8 && y < 8) || (x < 8 && y >= size - 8);
-      if (inFinder) continue;
-      hash ^= (x + 1) * (y + 3);
-      hash = Math.imul(hash, 16777619);
-      const row = grid[y];
-      if (row) row[x] = (hash & 1) === 1;
+      if (data[y * size + x]) {
+        commands.push(`M${x + QUIET_ZONE} ${y + QUIET_ZONE}h1v1h-1z`);
+      }
     }
   }
-  return grid;
+
+  return {
+    viewBoxSize: size + QUIET_ZONE * 2,
+    pathData: commands.join(""),
+  };
 }
 
 /**
  * R16 Continue on your phone QR hand-off modal (INSPIRATION-ANALYSIS.md F29, PAGES.md §4b).
- * Reduced-motion behaviour: opens immediately without scale/fade motion.
+ * Renders a real scannable QR code + one-tap copy link.
  */
 export function QrHandoff({ open, url, onClose }: QrHandoffProps) {
-  const matrix = useMemo(() => buildDeterministicMatrix(url), [url]);
+  const qrSvg = useMemo(() => buildScannableQrSvg(url), [url]);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, open]);
+
   if (!open) return null;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked
+    }
+  };
 
   return (
     <>
@@ -77,28 +93,32 @@ export function QrHandoff({ open, url, onClose }: QrHandoffProps) {
           </h2>
           <p className="mt-2 text-sm text-[var(--ink-muted)]">{copy.gallery.handoffBody}</p>
 
-          <div className="mx-auto my-6 inline-block rounded-xl border border-[rgb(74_14_30_/_0.2)] bg-[var(--white)] p-4">
+          <div className="mx-auto my-6 inline-block rounded-xl border border-[rgb(74_14_30_/_0.2)] bg-[#FFFFFF] p-3 shadow-sm">
             <svg
-              width="168"
-              height="168"
-              viewBox="0 0 21 21"
+              width="204"
+              height="204"
+              viewBox={`0 0 ${qrSvg.viewBoxSize} ${qrSvg.viewBoxSize}`}
+              shapeRendering="crispEdges"
               role="img"
-              aria-label={`QR code for ${url}`}
-              className="text-[var(--burgundy-950)]"
+              aria-label={`Scannable QR code for ${url}`}
+              className="block"
             >
-              {matrix.map((row, y) =>
-                row.map((filled, x) =>
-                  filled ? (
-                    <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="currentColor" />
-                  ) : null,
-                ),
-              )}
+              <rect width={qrSvg.viewBoxSize} height={qrSvg.viewBoxSize} fill="#FFFFFF" />
+              <path d={qrSvg.pathData} fill="#2A0C16" />
             </svg>
           </div>
 
-          <p className="mb-5 truncate rounded-lg bg-[var(--ivory-100)] px-3 py-2 text-xs text-[var(--ink-muted)]">
-            {url}
-          </p>
+          <div className="mb-5 flex items-center gap-2 rounded-lg bg-[var(--ivory-100)] px-3 py-2 text-left">
+            <p className="min-w-0 flex-1 truncate text-xs text-[var(--ink-muted)]">{url}</p>
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[rgb(74_14_30_/_0.2)] bg-white px-2 py-1 text-[11px] font-medium text-[var(--burgundy-800)] transition-colors hover:bg-[var(--ivory-50)]"
+            >
+              {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+          </div>
 
           <PillButton variant="primary" onClick={onClose} className="w-full">
             {copy.gallery.handoffClose}
