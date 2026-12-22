@@ -2517,19 +2517,28 @@ function CatalogObjectSilhouette({
         >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
         </mesh>
-        {/* Soft scatter cushions */}
-        {[-0.45, 0, 0.45].map((ang, i) => (
+        {/* Layered non-intersecting backrest scatter cushions & front brass-ochre accent lumbar */}
+        {([-0.58, 0.58] as const).map((ang, i) => (
           <BeveledBox
             key={i}
-            args={[0.38, 0.32, 0.12]}
-            radius={0.038}
+            args={[0.35, 0.30, 0.10]}
+            radius={0.036}
             castShadow
-            position={[Math.sin(ang) * w * 0.28, 0.49, -Math.cos(ang) * d * 0.22 + 0.04]}
-            rotation={[-0.16, -ang, 0]}
+            position={[Math.sin(ang) * w * 0.31, 0.45, -Math.cos(ang) * d * 0.24 + 0.04]}
+            rotation={[-0.14, -ang, 0]}
           >
-            <meshStandardMaterial color={i === 1 ? "#C99A63" : "#EFE9DE"} roughness={0.88} />
+            <meshStandardMaterial color="#EFE9DE" roughness={0.9} />
           </BeveledBox>
         ))}
+        <BeveledBox
+          args={[0.31, 0.25, 0.09]}
+          radius={0.034}
+          castShadow
+          position={[0, 0.43, -d * 0.10]}
+          rotation={[-0.22, 0, 0]}
+        >
+          <meshStandardMaterial color="#C99A63" roughness={0.86} />
+        </BeveledBox>
       </group>
     );
   }
@@ -2640,8 +2649,9 @@ function CatalogObjectSilhouette({
           <BeveledBox args={[w * 0.82, 0.62, 0.16]} radius={0.034} castShadow position={[0, 0.64, -d * 0.32]}>
             <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
           </BeveledBox>
-          {[-w * 0.38, w * 0.38].map((wx, i) => (
-            <BeveledBox key={i} args={[0.1, 0.56, 0.28]} radius={0.026} castShadow position={[wx, 0.62, -d * 0.18]}>
+          {/* Wing arms clear of seat & backrest */}
+          {[-w * 0.4, w * 0.4].map((wx, i) => (
+            <BeveledBox key={i} args={[0.1, 0.54, 0.26]} radius={0.026} castShadow position={[wx, 0.60, -d * 0.12]}>
               <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
             </BeveledBox>
           ))}
@@ -2700,8 +2710,8 @@ function CatalogObjectSilhouette({
         >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
         </mesh>
-        {/* Soft lumbar accent pillow nestled inside the barrel curve */}
-        <BeveledBox args={[outerR * 0.95, 0.26, 0.11]} radius={0.036} castShadow position={[0, 0.52, -innerR * 0.56]} rotation={[-0.16, 0, 0]}>
+        {/* Soft lumbar accent pillow nestled cleanly inside the barrel curve without clipping */}
+        <BeveledBox args={[outerR * 0.72, 0.24, 0.095]} radius={0.032} castShadow position={[0, 0.47, -innerR * 0.38]} rotation={[-0.18, 0, 0]}>
           <meshStandardMaterial color="#EFE9DF" roughness={0.9} />
         </BeveledBox>
       </group>

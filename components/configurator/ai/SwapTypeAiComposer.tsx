@@ -12,6 +12,7 @@ import { AlertCircle, Check, Sparkles, Undo2 } from "lucide-react";
 import { getStudioGlass } from "@/components/configurator/studio/studioGlass";
 import type { AiAttachment } from "@/lib/ai/schema";
 import { buildSceneSummary, mapAiToolCallToAction } from "@/lib/ai/tool-mapper";
+import { fetchVaultItemClient } from "@/lib/scene/vault-client";
 import type { SceneObject } from "@/lib/scene/schema";
 import { getGlobalSceneStore } from "@/lib/scene/store";
 import { StudioPromptComposer } from "./StudioPromptComposer";
@@ -115,28 +116,50 @@ export function SwapTypeAiComposer({
         return;
       }
 
-      const mapped = mapAiToolCallToAction(toolName, toolCall.input, store.getState().doc);
-      if (!mapped.ok) {
+      void (async () => {
+        const inputObj =
+          toolCall.input && typeof toolCall.input === "object"
+            ? (toolCall.input as Record<string, unknown>)
+            : null;
+        const candidateId =
+          typeof inputObj?.catalogId === "string"
+            ? inputObj.catalogId
+            : typeof inputObj?.newCatalogId === "string"
+              ? inputObj.newCatalogId
+              : null;
+        const vaultItem =
+          candidateId && candidateId.startsWith("vault_")
+            ? await fetchVaultItemClient(candidateId)
+            : null;
+
+        const mapped = mapAiToolCallToAction(
+          toolName,
+          toolCall.input,
+          store.getState().doc,
+          vaultItem,
+        );
+        if (!mapped.ok) {
+          void addToolOutput({
+            state: "output-error",
+            tool: toolName,
+            toolCallId: toolCall.toolCallId,
+            errorText: mapped.error,
+          });
+          return;
+        }
+
+        if (mapped.commands.length > 0) {
+          store.getState().dispatchBatch(mapped.commands);
+        }
+        setAppliedSummary(mapped.summary);
+        setKept(false);
+
         void addToolOutput({
-          state: "output-error",
           tool: toolName,
           toolCallId: toolCall.toolCallId,
-          errorText: mapped.error,
+          output: { ok: true, applied: mapped.summary },
         });
-        return;
-      }
-
-      if (mapped.commands.length > 0) {
-        store.getState().dispatchBatch(mapped.commands);
-      }
-      setAppliedSummary(mapped.summary);
-      setKept(false);
-
-      void addToolOutput({
-        tool: toolName,
-        toolCallId: toolCall.toolCallId,
-        output: { ok: true, applied: mapped.summary },
-      });
+      })();
     },
   });
 

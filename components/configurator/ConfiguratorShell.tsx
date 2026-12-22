@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "r
 import { useStore } from "zustand";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import { StarGlyph } from "@/components/brand/StarGlyph";
+import { fetchVaultItemClient } from "@/lib/scene/vault-client";
 import { LiveAnnouncer } from "@/components/configurator/a11y/LiveAnnouncer";
 import type { RoomTarget } from "@/components/configurator/rooms/ProceduralMaterials";
 import { AddObjectSheet } from "@/components/configurator/studio/AddObjectSheet";
@@ -418,6 +419,35 @@ export function ConfiguratorShell({
 
     if (parsed.openItems) setActivePanel("room");
   }, [hydrated, initialRoomId, initialThemeId, sceneStore]);
+
+  // Spawn any SQLite archive vault item requested via `?vaultItem=<id>` from Global Search
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const vaultItemId = url.searchParams.get("vaultItem");
+    if (!vaultItemId) return;
+
+    const controller = new AbortController();
+    void fetchVaultItemClient(vaultItemId, controller.signal).then((item) => {
+      if (!item || controller.signal.aborted) return;
+      const newObjId = `vault_${Date.now().toString(36)}`;
+      sceneStore.getState().dispatch({
+        type: "add_object",
+        catalogId: item.id,
+        objectId: newObjId,
+        label: item.name,
+        parametricSpec: item.parametricSpec,
+      });
+      sceneStore.getState().selectObject(newObjId);
+      setActivePanel("inspector");
+      setAnnouncement(`Added ${item.name} from archive vault`);
+
+      url.searchParams.delete("vaultItem");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    });
+
+    return () => controller.abort();
+  }, [hydrated, sceneStore]);
 
   // Sync projected DesignState for Header badge & DesignDrawer
   useEffect(() => {

@@ -9,6 +9,7 @@ import {
 } from "@/lib/scene/catalog";
 import type { SceneCommand } from "@/lib/scene/commands";
 import type { ObjectAnchor, ParametricPart, SceneDocument, SceneObject } from "@/lib/scene/schema";
+import type { VaultCatalogItem, VaultParametricSpec } from "@/lib/scene/vault-types";
 
 function toVec3Tuple(coords: readonly number[]): [number, number, number] {
   return [coords[0] ?? 0, coords[1] ?? 0, coords[2] ?? 0];
@@ -255,6 +256,7 @@ export function mapAiToolCallToAction(
   toolName: string,
   rawInput: unknown,
   doc: SceneDocument,
+  vaultItem?: VaultCatalogItem | null,
 ): MappedAiAction {
   switch (toolName) {
     case "add_object": {
@@ -263,31 +265,42 @@ export function mapAiToolCallToAction(
         return { ok: false, toolName, error: "Invalid add_object input." };
       }
       const cat = CATALOG_BY_ID.get(parsed.data.catalogId);
-      if (!cat) {
+      const vault =
+        !cat && vaultItem && vaultItem.id === parsed.data.catalogId ? vaultItem : null;
+      if (!cat && !vault) {
         return {
           ok: false,
           toolName,
           error: `Unknown catalog item "${parsed.data.catalogId}". Use search_catalog first to get an exact catalog id.`,
         };
       }
-      const newObjId = `ai_${cat.category}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const resolvedAnchor = cat ? cat.anchor : vault!.anchor;
+      const resolvedDims = cat ? cat.dimsM : vault!.dimsM;
+      const resolvedCategory = cat ? cat.category : vault!.category;
+      const resolvedName = cat ? cat.name : vault!.name;
+      const resolvedParts = cat
+        ? cat.parts.map((p) => ({ id: p.id }))
+        : vault!.parametricSpec.parts.map((p) => ({ id: p.id }));
+
+      const newObjId = `ai_${resolvedCategory}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const pos = parsed.data.position
         ? toVec3Tuple(parsed.data.position)
         : parsed.data.placement
-          ? resolveNamedPlacement(parsed.data.placement, doc, cat.anchor, cat.dimsM)
+          ? resolveNamedPlacement(parsed.data.placement, doc, resolvedAnchor, resolvedDims)
           : undefined;
 
       const commands: SceneCommand[] = [
         {
           type: "add_object",
-          catalogId: cat.id,
+          catalogId: parsed.data.catalogId,
           objectId: newObjId,
-          label: parsed.data.label || cat.name,
+          label: parsed.data.label || resolvedName,
           position: pos,
+          parametricSpec: vault?.parametricSpec as VaultParametricSpec | undefined,
         },
       ];
 
-      const primaryPartId = cat.parts[0]?.id ?? "body";
+      const primaryPartId = resolvedParts[0]?.id ?? "body";
       if (parsed.data.materialIdOrFamily) {
         commands.push({
           type: "set_part_material",
@@ -309,7 +322,7 @@ export function mapAiToolCallToAction(
       return {
         ok: true,
         toolName,
-        summary: `Add ${parsed.data.label || cat.name}${where}`,
+        summary: `Add ${parsed.data.label || resolvedName}${where}`,
         commands,
       };
     }
@@ -341,22 +354,31 @@ export function mapAiToolCallToAction(
         return { ok: false, toolName, error: `No object found with id "${parsed.data.objectId}".` };
       }
       const nextCat = CATALOG_BY_ID.get(parsed.data.newCatalogId);
-      if (!nextCat) {
+      const nextVault =
+        !nextCat && vaultItem && vaultItem.id === parsed.data.newCatalogId ? vaultItem : null;
+      if (!nextCat && !nextVault) {
         return {
           ok: false,
           toolName,
           error: `Unknown catalog item "${parsed.data.newCatalogId}". Call search_catalog first.`,
         };
       }
+      const nextName = nextCat ? nextCat.name : nextVault!.name;
+      const nextParts = nextCat
+        ? nextCat.parts.map((p) => ({ id: p.id }))
+        : nextVault!.parametricSpec.parts.map((p) => ({ id: p.id }));
+
       const commands: SceneCommand[] = [
         {
           type: "replace_object",
           objectId: target.id,
-          newCatalogId: nextCat.id,
+          newCatalogId: parsed.data.newCatalogId,
           preserveMaterials: parsed.data.preserveMaterials,
+          label: nextName,
+          parametricSpec: nextVault?.parametricSpec as VaultParametricSpec | undefined,
         },
       ];
-      const primaryPartId = nextCat.parts[0]?.id ?? "body";
+      const primaryPartId = nextParts[0]?.id ?? "body";
       if (parsed.data.materialIdOrFamily) {
         commands.push({
           type: "set_part_material",
@@ -376,7 +398,7 @@ export function mapAiToolCallToAction(
       return {
         ok: true,
         toolName,
-        summary: `Swap ${target.label} for ${nextCat.name}`,
+        summary: `Swap ${target.label} for ${nextName}`,
         commands,
       };
     }

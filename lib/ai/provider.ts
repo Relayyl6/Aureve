@@ -20,6 +20,7 @@ const DEFAULT_MODELS: Record<AiProviderName, string> = {
 const GOOGLE_FALLBACK_ORDER = [
   "gemini-3-flash-preview",
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite-preview",
   "gemini-flash-latest",
 ] as const;
 
@@ -34,6 +35,24 @@ export function resolveFallbackAiModel(
   if (!nextId) return null;
   const google = createGoogle({ apiKey });
   return { provider: "google", modelId: nextId, model: google(nextId) };
+}
+
+export function resolveAiModelChain(): ResolvedAiModel[] {
+  const primary = resolveAiModel();
+  if (!primary) return [];
+  const chain: ResolvedAiModel[] = [primary];
+  if (primary.provider === "google") {
+    const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
+    if (apiKey) {
+      const google = createGoogle({ apiKey });
+      for (const fallbackId of GOOGLE_FALLBACK_ORDER) {
+        if (fallbackId !== primary.modelId) {
+          chain.push({ provider: "google", modelId: fallbackId, model: google(fallbackId) });
+        }
+      }
+    }
+  }
+  return chain;
 }
 
 function getNonEmptyEnv(name: string): string | null {

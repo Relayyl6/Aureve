@@ -305,7 +305,7 @@ export function Footer() {
 
         {/* Compact Legal + Attribution & Metadata Rows */}
         <div className="relative z-10 mx-auto max-w-[1360px] px-5 pt-5 pb-2 sm:px-10 sm:pt-6 sm:pb-3">
-          {/* Row 1: Legal links + subtle Shutabug attribution */}
+          {/* Row 1: Legal links + ↑ 3D Gallery return trigger */}
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs">
             <nav aria-label="Legal and credits" className="flex flex-wrap items-center gap-x-5 gap-y-1">
               {LEGAL_LINKS.map((item) => (
@@ -318,6 +318,14 @@ export function Footer() {
                 </Link>
               ))}
             </nav>
+
+            <Link
+              href="/#gallery"
+              aria-label="Return to 3D Gallery"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#2A0C16]/16 bg-white/70 px-3.5 py-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#2A0C16] shadow-xs backdrop-blur-md transition-colors hover:bg-[#4A0E1E] hover:text-[#FAF9F6] [[data-appearance=burgundy]_&]:border-[#E8C98F]/35 [[data-appearance=burgundy]_&]:bg-[#2A0C16]/75 [[data-appearance=burgundy]_&]:text-[#E8C98F] [[data-appearance=burgundy]_&]:hover:bg-[#E8C98F] [[data-appearance=burgundy]_&]:hover:text-[#16050B]"
+            >
+              ↑ 3D Gallery
+            </Link>
           </div>
 
           <div

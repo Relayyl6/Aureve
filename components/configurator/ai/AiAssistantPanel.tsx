@@ -24,6 +24,7 @@ import {
   mapAiToolCallToAction,
   type MappedAiAction,
 } from "@/lib/ai/tool-mapper";
+import { fetchVaultItemClient } from "@/lib/scene/vault-client";
 import type { SceneCommand } from "@/lib/scene/commands";
 import type { SceneDocument } from "@/lib/scene/schema";
 import type { SceneStoreApi } from "@/lib/scene/store";
@@ -232,49 +233,71 @@ export function AiAssistantPanel({
         return;
       }
 
-      const mapped = mapAiToolCallToAction(toolName, toolCall.input, store.getState().doc);
-      if (!mapped.ok) {
+      void (async () => {
+        const inputObj =
+          toolCall.input && typeof toolCall.input === "object"
+            ? (toolCall.input as Record<string, unknown>)
+            : null;
+        const candidateId =
+          typeof inputObj?.catalogId === "string"
+            ? inputObj.catalogId
+            : typeof inputObj?.newCatalogId === "string"
+              ? inputObj.newCatalogId
+              : null;
+        const vaultItem =
+          candidateId && candidateId.startsWith("vault_")
+            ? await fetchVaultItemClient(candidateId)
+            : null;
+
+        const mapped = mapAiToolCallToAction(
+          toolName,
+          toolCall.input,
+          store.getState().doc,
+          vaultItem,
+        );
+        if (!mapped.ok) {
+          void addToolOutput({
+            state: "output-error",
+            tool: toolName,
+            toolCallId: toolCall.toolCallId,
+            errorText: mapped.error,
+          });
+          return;
+        }
+
+        const batch = activeTurnBatchRef.current;
+        batch.steps.push(mapped.summary);
+        batch.actions.push(mapped);
+        setPendingPlan({ steps: [...batch.steps], actions: [...batch.actions] });
+
+        if (batch.flushTimer) clearTimeout(batch.flushTimer);
+        batch.flushTimer = setTimeout(() => {
+          const toRun = [...batch.actions];
+          const steps = [...batch.steps];
+          batch.actions = [];
+          batch.steps = [];
+          batch.flushTimer = null;
+
+          const undoCount = applyActionsAtomically(toRun);
+          const planId = `plan_${Date.now().toString(36)}`;
+          setPendingPlan(null);
+          setPlansByMessageId((prev) => ({
+            ...prev,
+            [planId]: {
+              id: planId,
+              steps,
+              status: "applied",
+              undoCount: Math.max(1, undoCount),
+            },
+          }));
+        }, 45);
+
         void addToolOutput({
-          state: "output-error",
           tool: toolName,
           toolCallId: toolCall.toolCallId,
-          errorText: mapped.error,
+          output: { ok: true, planned: mapped.summary },
         });
-        return;
-      }
-
-      const batch = activeTurnBatchRef.current;
-      batch.steps.push(mapped.summary);
-      batch.actions.push(mapped);
-      setPendingPlan({ steps: [...batch.steps], actions: [...batch.actions] });
-
-      if (batch.flushTimer) clearTimeout(batch.flushTimer);
-      batch.flushTimer = setTimeout(() => {
-        const toRun = [...batch.actions];
-        const steps = [...batch.steps];
-        batch.actions = [];
-        batch.steps = [];
-        batch.flushTimer = null;
-
-        const undoCount = applyActionsAtomically(toRun);
-        const planId = `plan_${Date.now().toString(36)}`;
-        setPendingPlan(null);
-        setPlansByMessageId((prev) => ({
-          ...prev,
-          [planId]: {
-            id: planId,
-            steps,
-            status: "applied",
-            undoCount: Math.max(1, undoCount),
-          },
-        }));
-      }, 45);
-
-      void addToolOutput({
-        tool: toolName,
-        toolCallId: toolCall.toolCallId,
-        output: { ok: true, planned: mapped.summary },
-      });
+      })();
     },
   });
 

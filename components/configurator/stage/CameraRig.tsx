@@ -9,7 +9,6 @@ import {
   cameraConfig,
   DEFAULT_VIEWPOINT_POSE,
   easeInOutSine,
-  getFocusGlideDurationMs,
   getRoomCameraBounds,
   getViewpointGlideDurationMs,
   resolveDynamicRoomViewpoint,
@@ -17,6 +16,8 @@ import {
   type RoomCameraBounds,
 } from "@/lib/configurator/camera";
 import type { RoomTarget } from "@/components/configurator/rooms/ProceduralMaterials";
+
+export type CameraNavMode = "look" | "turn" | "walk";
 
 export type CameraRigProps = {
   roomId: string;
@@ -33,11 +34,11 @@ export type CameraRigProps = {
   roomDims?: { widthM: number; depthM: number; heightM: number };
   /** Architectural openings (doors, windows, archways) for dynamic Window viewpoint alignment */
   openings?: readonly OpeningCameraAnchor[];
-  /** Optional v2 selected SceneObject id for gentle focus framing */
+  /** Optional v2 selected SceneObject id (kept purely for invalidation — never hijacks user camera) */
   selectedObjectId?: string | null;
-  /** Mobile 1-finger camera mode: 'look' rotates view, 'walk' glides smoothly across the floor */
-  navMode?: "look" | "walk";
-  /** Imperative camera zoom/reset step triggered from mobile HUD */
+  /** Camera gesture mode: 'look' orbits, 'turn' rotates 360° on the spot, 'walk' pans across the floor */
+  navMode?: CameraNavMode;
+  /** Imperative camera zoom/reset step triggered from HUD */
   cameraActionSignal?: { seq: number; kind: "zoom-in" | "zoom-out" | "reset" } | null;
 };
 
@@ -115,7 +116,7 @@ export function CameraRig({
 }: CameraRigProps) {
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const invalidate = useThree((s) => s.invalidate);
-  const scene = useThree((s) => s.scene);
+  const gl = useThree((s) => s.gl);
   const viewportWidth = useThree((s) => s.size.width);
   const isCompactViewport = viewportWidth > 0 && viewportWidth < 768;
 
@@ -123,13 +124,12 @@ export function CameraRig({
   const boundsRef = useRef<RoomCameraBounds>(bounds);
   const prevRoomRef = useRef<string | null>(null);
   const prevViewpointRef = useRef<string | null>(null);
-  const prevSelectedKeyRef = useRef<string | null>(null);
+  const lastHandledSeqRef = useRef<number>(0);
+  const latestViewContextRef = useRef({ roomId, viewpointId, roomDims, openings });
   const isApplyingTweenRef = useRef<boolean>(false);
   const pendingSnapPoseRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
-  // Reusable scratch objects to keep useFrame & focus lookups allocation-free
-  const scratchBoxRef = useRef<THREE.Box3>(new THREE.Box3());
-  const scratchCenterRef = useRef<THREE.Vector3>(new THREE.Vector3());
+  latestViewContextRef.current = { roomId, viewpointId, roomDims, openings };
 
   const transitionRef = useRef<CameraTransition>({
     active: false,
@@ -217,73 +217,22 @@ export function CameraRig({
     invalidate();
   }, [roomId, viewpointId, roomDims, openings, reducedMotion, invalidate]);
 
-  // Focus-on-selection: gently ease orbit target ~45% toward a newly selected 3D slot or SceneObject
-  useEffect(() => {
-    if (dragActive) return;
+  // Clicking an object or toggling moving parts NEVER snaps/moves the user's camera back to landing.
+  // Camera moves ONLY on explicit Viewpoint selection, Room switch, or Reset View action.
 
-    const nextKey = selectedObjectId
-      ? `${roomId}:obj:${selectedObjectId}`
-      : selectedTarget
-        ? `${roomId}:${selectedTarget.kind}:${selectedTarget.id}`
-        : null;
-    if (prevSelectedKeyRef.current === nextKey) return;
-    prevSelectedKeyRef.current = nextKey;
+  // Explicit HUD Zoom In / Zoom Out / Reset View imperative transitions (strictly once per seq)
+  useEffect(() => {
+    if (!cameraActionSignal || cameraActionSignal.seq === lastHandledSeqRef.current) return;
+    lastHandledSeqRef.current = cameraActionSignal.seq;
 
     const controls = controlsRef.current;
     if (!controls) return;
-
-    let targetObject: THREE.Object3D | undefined;
-    if (selectedObjectId) {
-      targetObject = scene.getObjectByName(`obj__${selectedObjectId}`);
-    } else if (selectedTarget?.kind === "slot") {
-      targetObject = scene.getObjectByName(`slot__${selectedTarget.id}`);
-    }
-    if (!targetObject) return;
-
-    const box = scratchBoxRef.current;
-    box.setFromObject(targetObject);
-    if (box.isEmpty()) return;
-
-    const center = scratchCenterRef.current;
-    box.getCenter(center);
-
-    const currentTarget = controls.target.clone();
-    const desiredTarget = currentTarget.clone().lerp(center, cameraConfig.focusBlendFactor);
-    clampTargetToBounds(desiredTarget, boundsRef.current);
-
-    // Skip imperceptible micro-adjustments
-    if (currentTarget.distanceToSquared(desiredTarget) < 0.0004) return;
-
-    const durationMs = getFocusGlideDurationMs(reducedMotion);
-    if (durationMs === 0) {
-      transitionRef.current.active = false;
-      isApplyingTweenRef.current = true;
-      controls.target.copy(desiredTarget);
-      controls.update();
-      isApplyingTweenRef.current = false;
-      invalidate();
-      return;
-    }
-
-    const currentPos = controls.object.position.clone();
-    transitionRef.current = {
-      active: true,
-      startMs: performance.now(),
-      durationMs,
-      moveCamera: false,
-      fromPos: currentPos,
-      toPos: currentPos,
-      fromTarget: currentTarget,
-      toTarget: desiredTarget,
-    };
-    invalidate();
-  }, [selectedTarget, selectedObjectId, dragActive, roomId, reducedMotion, scene, invalidate]);
-
-  // One-tap mobile zoom closer / zoom wider / reset view imperative transitions
-  useEffect(() => {
-    if (!cameraActionSignal) return;
-    const controls = controlsRef.current;
-    if (!controls) return;
+    const {
+      roomId: curRoomId,
+      viewpointId: curViewpointId,
+      roomDims: curDims,
+      openings: curOpenings,
+    } = latestViewContextRef.current;
     const activeBounds = boundsRef.current;
     const fromPos = controls.object.position.clone();
     const fromTarget = controls.target.clone();
@@ -291,7 +240,7 @@ export function CameraRig({
     const toTarget = fromTarget.clone();
 
     if (cameraActionSignal.kind === "reset") {
-      const pose = resolveDynamicRoomViewpoint(roomId, viewpointId, roomDims, openings);
+      const pose = resolveDynamicRoomViewpoint(curRoomId, curViewpointId, curDims, curOpenings);
       toPos.set(pose.position[0], pose.position[1], pose.position[2]);
       toTarget.set(pose.target[0], pose.target[1], pose.target[2]);
       clampPositionToBounds(toPos, activeBounds);
@@ -332,7 +281,88 @@ export function CameraRig({
       toTarget,
     };
     invalidate();
-  }, [cameraActionSignal, roomId, viewpointId, roomDims, openings, reducedMotion, invalidate]);
+  }, [cameraActionSignal, reducedMotion, invalidate]);
+
+  // 360° Free Turnaround mode: drag horizontally/vertically to look smoothly all around
+  // while keeping the viewer's standing camera position fixed in place.
+  useEffect(() => {
+    if (navMode !== "turn") return;
+    const domEl = gl.domElement;
+    if (!domEl) return;
+
+    let activePointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let baseTheta = 0;
+    let basePhi = Math.PI / 2;
+    let lookDist = 0.75;
+    let baseCamPos = new THREE.Vector3();
+    const activeTouchIds = new Set<number>();
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (dragActive || orbitLockRef?.current) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (e.pointerType === "touch") {
+        activeTouchIds.add(e.pointerId);
+        if (activeTouchIds.size > 1) {
+          activePointerId = null;
+          return;
+        }
+      }
+      const controls = controlsRef.current;
+      if (!controls) return;
+
+      transitionRef.current.active = false;
+      pendingSnapPoseRef.current = null;
+      activePointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      baseCamPos = controls.object.position.clone();
+      const lookVec = controls.target.clone().sub(baseCamPos);
+      lookDist = THREE.MathUtils.clamp(lookVec.length(), 0.5, 1.4);
+      const sph = new THREE.Spherical().setFromVector3(lookVec);
+      baseTheta = sph.theta;
+      basePhi = sph.phi;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (activePointerId !== e.pointerId) return;
+      if (dragActive || orbitLockRef?.current) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) < 3) return;
+      const controls = controlsRef.current;
+      if (!controls) return;
+
+      const sensitivity = isCompactViewport ? 0.0054 : 0.0038;
+      const nextTheta = baseTheta - dx * sensitivity;
+      const nextPhi = THREE.MathUtils.clamp(basePhi - dy * sensitivity, 0.55, Math.PI - 0.55);
+      const nextOffset = new THREE.Vector3().setFromSphericalCoords(lookDist, nextPhi, nextTheta);
+
+      isApplyingTweenRef.current = true;
+      controls.object.position.copy(baseCamPos);
+      controls.target.copy(baseCamPos).add(nextOffset);
+      controls.update();
+      isApplyingTweenRef.current = false;
+      invalidate();
+    };
+
+    const endGesture = (e: PointerEvent) => {
+      if (e.pointerType === "touch") activeTouchIds.delete(e.pointerId);
+      if (activePointerId === e.pointerId) activePointerId = null;
+    };
+
+    domEl.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", endGesture);
+    window.addEventListener("pointercancel", endGesture);
+    return () => {
+      domEl.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", endGesture);
+      window.removeEventListener("pointercancel", endGesture);
+    };
+  }, [dragActive, gl.domElement, invalidate, isCompactViewport, navMode, orbitLockRef]);
 
   const handleControlStart = useCallback(() => {
     // Immediately yield to pointer drag, pinch, or scroll wheel
@@ -345,13 +375,15 @@ export function CameraRig({
     if (!controls) return;
 
     const activeBounds = boundsRef.current;
-    clampTargetToBounds(controls.target, activeBounds);
+    if (navMode !== "turn") {
+      clampTargetToBounds(controls.target, activeBounds);
+    }
     clampPositionToBounds(controls.object.position, activeBounds);
 
     if (!isApplyingTweenRef.current) {
       invalidate();
     }
-  }, [invalidate]);
+  }, [invalidate, navMode]);
 
   useFrame(() => {
     const controls = controlsRef.current;
@@ -381,7 +413,12 @@ export function CameraRig({
       clampPositionToBounds(controls.object.position, boundsRef.current);
     }
     controls.target.lerpVectors(tr.fromTarget, tr.toTarget, easedT);
-    clampTargetToBounds(controls.target, boundsRef.current);
+    const activeBounds = boundsRef.current;
+    if (navMode !== "turn") {
+      clampTargetToBounds(controls.target, boundsRef.current);
+    } else {
+      void activeBounds;
+    }
     controls.update();
     isApplyingTweenRef.current = false;
 
@@ -400,22 +437,27 @@ export function CameraRig({
       enabled={!dragActive && !orbitLockRef?.current}
       enableDamping
       dampingFactor={isCompactViewport ? 0.095 : 0.075}
-      enablePan
+      enableRotate={navMode !== "turn"}
+      enablePan={navMode !== "turn"}
       screenSpacePanning={false}
       panSpeed={navMode === "walk" ? 0.96 : isCompactViewport ? 0.72 : 0.52}
       rotateSpeed={isCompactViewport ? 0.96 : 0.68}
       zoomSpeed={isCompactViewport ? 1.05 : 0.84}
       touches={
-        navMode === "walk"
-          ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
-          : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
+        navMode === "turn"
+          ? { TWO: THREE.TOUCH.DOLLY_ROTATE }
+          : navMode === "walk"
+            ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }
+            : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }
       }
       mouseButtons={
-        navMode === "walk"
-          ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
-          : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
+        navMode === "turn"
+          ? { MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
+          : navMode === "walk"
+            ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+            : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }
       }
-      minDistance={bounds.minDistance}
+      minDistance={navMode === "turn" ? 0.35 : bounds.minDistance}
       maxDistance={bounds.maxDistance}
       minPolarAngle={bounds.minPolarAngle}
       maxPolarAngle={bounds.maxPolarAngle}

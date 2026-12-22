@@ -20,7 +20,7 @@ export const AiParametricPartSchema = z.object({
 
 export const MAX_AI_MESSAGES = 36;
 export const MAX_AI_PAYLOAD_BYTES = 3_500_000;
-export const MAX_AI_OUTPUT_TOKENS = 1800;
+export const MAX_AI_OUTPUT_TOKENS = 4096;
 
 export const AiAttachmentIntentSchema = z.enum(["room_style", "swap_piece", "custom_piece"]);
 export type AiAttachmentIntent = z.infer<typeof AiAttachmentIntentSchema>;
@@ -246,7 +246,7 @@ export const BuildCustomObjectInputSchema = z.object({
     .array(AiParametricPartSchema)
     .min(1)
     .max(48)
-    .describe("Multi-part beveled 3D geometry primitives forming the bespoke piece with hollow cavities where doors/drawers exist"),
+    .describe("Multi-part beveled 3D geometry primitives (minimum 6 architectural parts for lifelike furniture realism)"),
   sourcePrompt: z.string().max(400).optional(),
   sizeAssumption: z.string().max(200).optional(),
 });

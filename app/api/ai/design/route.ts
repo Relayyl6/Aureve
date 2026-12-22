@@ -1,12 +1,14 @@
 import {
   convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
   stepCountIs,
   streamText,
   tool,
   type UIMessage,
 } from "ai";
 import { GALLERY_PREFERENCE_THEMES } from "@/lib/gallery/theme-collections";
-import { resolveAiModel } from "@/lib/ai/provider";
+import { resolveAiModelChain } from "@/lib/ai/provider";
 import {
   AddObjectInputSchema,
   AiDesignRequestSchema,
@@ -30,7 +32,12 @@ import {
   type AiAttachment,
   type SceneSummary,
 } from "@/lib/ai/schema";
+import {
+  ARCHITECTURAL_FURNITURE_BLUEPRINTS,
+  buildSiteCatalogContextSummary,
+} from "@/lib/ai/furniture-blueprints";
 import { searchCatalogForAi } from "@/lib/ai/tool-mapper";
+import { searchCatalogueVault } from "@/lib/db/catalogue-vault-db";
 import { SURFACE_MATERIALS } from "@/lib/scene/catalog";
 
 const RATE_WINDOW_MS = 5 * 60 * 1000;
@@ -126,12 +133,17 @@ function buildSystemPrompt(
     "Speak warmly, clearly, and concisely. You understand Nigerian English naturally (e.g. 'parlour', 'POP ceiling', 'self-con', 'abeg', 'make it cosy').",
     "Never invent or quote prices, fees, turnaround times, brand awards, or supplier names. Never add trademarked club crests, logos, or copyrighted character names.",
     "Always spell the studio name as Auréve (with the accent).",
-    "When adding or replacing standard furniture, ALWAYS call `search_catalog` first to find real catalog IDs before calling `add_object` or `replace_object`. When a visitor asks for a bespoke silhouette or attaches a photo that no standard catalog item matches, use `build_custom_object` with 10–48 fine-detailed, chamfered parts (`rounded-box`, cylinders with brass collars, hollow 5-wall recesses if open cabinetry/drawers, plush bevelled cushions with lumbar pillows/welting, brass hardware pulls) — never coarse toy blocks or 0-thickness open sheets.",
+    "When adding or replacing furniture, call `search_catalog` first when an Auréve core or 130-piece Archive Vault item is a natural fit; whenever the visitor attaches a specific photo or describes a unique/distinctive silhouette that needs faithful bespoke geometry, use `build_custom_object` with high-precision multi-part chamfered parts (no coarse toy blocks!). Always honour every part guideline below:",
     "When matching a reference room photo or explicit room dimensions, call `set_room_dimensions` with exact metres (widthM, depthM, heightM) plus matching surface finishes and lighting.",
     "When the user refers to 'this', 'it', or 'the selected piece', use the selectedObjectId shown below if present.",
     "For multi-part design requests, combine multiple room tool calls cleanly in one response so the client can preview and Keep or Undo them together.",
     "After applying tools, summarise briefly in 1–3 calm sentences what changed and note any assumed dimensions clearly.",
     ...extraDirectives,
+    "",
+    "EXISTING AURÉVE SITE FURNITURE CATALOGUE (plus 130 theme-adaptive SQLite Archive Vault pieces searchable via `search_catalog`):",
+    buildSiteCatalogContextSummary(),
+    "",
+    ARCHITECTURAL_FURNITURE_BLUEPRINTS,
     "",
     "CURRENT ROOM STATE:",
     `- Room: ${scene.roomName} (id=${scene.roomId}, kind=${scene.roomKind ?? "living"}, house=${scene.houseType ?? "single-bedroom-parlour"}, ${dimsText})`,
@@ -141,6 +153,41 @@ function buildSystemPrompt(
     `- Surface materials:\n  ${surfaceList}`,
     `- Visible objects in the room:\n${objectLines}`,
   ].join("\n");
+}
+
+async function resolveAttachmentPart(att: AiAttachment): Promise<{
+  type: "image";
+  image: Uint8Array | string;
+  mediaType?: string;
+}> {
+  if (att.kind !== "url") {
+    return { type: "image", image: att.src };
+  }
+
+  // Resolve remote HTTPS image into inline bytes server-side so multimodal vision
+  // works reliably with Gemini across CDNs (Unsplash, Pinterest, studio sites)
+  // without relying on upstream remote-URL fetching inside the model API.
+  const res = await fetch(att.src, {
+    method: "GET",
+    headers: { Accept: "image/*,*/*;q=0.8" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    throw new Error(`Could not fetch reference image (${res.status}).`);
+  }
+  const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
+  if (!contentType.startsWith("image/")) {
+    throw new Error("Reference link did not return an image.");
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength === 0 || buf.byteLength > 3_500_000) {
+    throw new Error("Reference image exceeds the 3.5 MB size limit.");
+  }
+  return {
+    type: "image",
+    image: new Uint8Array(buf),
+    mediaType: contentType,
+  };
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -192,8 +239,8 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const resolved = resolveAiModel();
-  if (!resolved) {
+  const modelChain = resolveAiModelChain();
+  if (modelChain.length === 0) {
     return Response.json(
       {
         error: "ai_not_configured",
@@ -210,8 +257,9 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const modelMessages = await convertToModelMessages(uiMessages);
 
-    // Inject validated reference image attachments into the latest user turn as multimodal vision parts
+    // Inject validated reference image attachments into the latest user turn as inline multimodal vision bytes
     if (attachments && attachments.length > 0) {
+      const imageParts = await Promise.all(attachments.map((att) => resolveAttachmentPart(att)));
       for (let i = modelMessages.length - 1; i >= 0; i--) {
         const msg = modelMessages[i];
         if (msg && msg.role === "user") {
@@ -221,10 +269,6 @@ export async function POST(request: Request): Promise<Response> {
               : Array.isArray(msg.content)
                 ? [...msg.content]
                 : [];
-          const imageParts = attachments.map((att) => ({
-            type: "image" as const,
-            image: att.kind === "url" ? new URL(att.src) : att.src,
-          }));
           modelMessages[i] = {
             ...msg,
             content: [...existingContent, ...imageParts],
@@ -234,91 +278,160 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
 
-    const result = streamText({
-      model: resolved.model,
-      system: buildSystemPrompt(sceneSummary, swapTargetObjectId, attachments),
-      messages: modelMessages,
-      maxOutputTokens: MAX_AI_OUTPUT_TOKENS,
-      stopWhen: stepCountIs(5),
-      tools: {
-        // Server-executed lookup tool so the model always picks authentic Auréve catalog IDs
-        search_catalog: tool({
-          description:
-            "Search the Auréve 3D furniture, lighting, decor, and fixture catalogue to obtain exact catalogId values and part IDs.",
-          inputSchema: SearchCatalogInputSchema,
-          execute: async ({ query, category, limit }) => {
-            const results = searchCatalogForAi(query, category, limit);
-            return { count: results.length, results };
-          },
-        }),
+    const systemPrompt = buildSystemPrompt(sceneSummary, swapTargetObjectId, attachments);
+    const tools = {
+      // Server-executed lookup tool (searches Auréve core catalog + 130-item SQLite Archive Vault)
+      search_catalog: tool({
+        description:
+          "Search the Auréve 3D furniture, lighting, decor, and SQLite archive vault catalogue (130+ theme-adaptive silhouettes) to obtain exact catalogId values and part IDs.",
+        inputSchema: SearchCatalogInputSchema,
+        execute: async ({ query, category, limit }) => {
+          const cap = Math.max(1, Math.min(12, limit ?? 6));
+          const coreResults = searchCatalogForAi(query, category, Math.ceil(cap / 2));
+          const vault = searchCatalogueVault({
+            q: query,
+            themeId: sceneSummary.themeId,
+            category,
+            limit: cap,
+          });
+          const vaultResults = vault.items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            category: item.category,
+            anchor: item.anchor,
+            dimsCm: `${Math.round(item.dimsM.w * 100)}×${Math.round(item.dimsM.d * 100)}×${Math.round(item.dimsM.h * 100)} cm`,
+            parts: item.parametricSpec.parts.slice(0, 6).map((p) => ({
+              id: p.id,
+              label: p.label,
+            })),
+          }));
+          const merged = [...coreResults, ...vaultResults].slice(0, cap);
+          return { count: merged.length, results: merged };
+        },
+      }),
+      set_room_dimensions: tool({
+        description:
+          "Set exact room width, depth, and ceiling height in metres (synced with 2D Floor Plan) and optionally match wall, feature wall, floor, ceiling finishes, lighting, and theme to a reference room.",
+        inputSchema: SetRoomDimensionsInputSchema,
+      }),
+      build_custom_object: tool({
+        description:
+          "Build a custom multi-part 3D piece from a description or attached reference photo with exact dimensions (add new or replace an existing object in place).",
+        inputSchema: BuildCustomObjectInputSchema,
+      }),
+      add_object: tool({
+        description: "Add a furniture piece, lamp, rug, plant, or artwork to the active 3D room.",
+        inputSchema: AddObjectInputSchema,
+      }),
+      remove_object: tool({
+        description: "Remove an existing piece from the active 3D room by objectId.",
+        inputSchema: RemoveObjectInputSchema,
+      }),
+      replace_object: tool({
+        description: "Swap an existing piece in place with a different silhouette from the catalogue.",
+        inputSchema: ReplaceObjectInputSchema,
+      }),
+      move_object: tool({
+        description: "Move an existing object by relative delta metres, explicit coordinates, or a named placement.",
+        inputSchema: MoveObjectInputSchema,
+      }),
+      rotate_object: tool({
+        description: "Rotate an existing object by relative degrees or to an absolute yaw angle.",
+        inputSchema: RotateObjectInputSchema,
+      }),
+      resize_object: tool({
+        description: "Resize an existing object by percentage (e.g. 90 for 10% smaller) or explicit dimensions.",
+        inputSchema: ResizeObjectInputSchema,
+      }),
+      set_part_color: tool({
+        description: "Change the colour (hex) of a piece or one of its parts.",
+        inputSchema: SetPartColorInputSchema,
+      }),
+      set_part_material: tool({
+        description: "Change the material finish of a piece or part (e.g. velvet, boucle, oak, marble, brass).",
+        inputSchema: SetPartMaterialInputSchema,
+      }),
+      set_surface_material: tool({
+        description: "Change the material or paint colour of the room walls, feature wall, floor, or ceiling.",
+        inputSchema: SetSurfaceMaterialInputSchema,
+      }),
+      apply_theme: tool({
+        description: "Apply a curated Auréve collection theme (or 'bespoke' blank white studio) to the room.",
+        inputSchema: ApplyThemeInputSchema,
+      }),
+      set_lighting: tool({
+        description: "Switch the room lighting mood between daylight, golden, evening, and night.",
+        inputSchema: SetLightingInputSchema,
+      }),
+      set_viewpoint: tool({
+        description: "Glide the 3D camera to a room camera viewpoint.",
+        inputSchema: SetViewpointInputSchema,
+      }),
+      toggle_moving_part: tool({
+        description: "Open or close a drawer, door, or curtains, or toggle a ceiling fan or light.",
+        inputSchema: ToggleMovingPartInputSchema,
+      }),
+    };
 
-        // Client-executed room design tools (no execute handler — handled live in the 3D studio)
-        set_room_dimensions: tool({
-          description:
-            "Set exact room width, depth, and ceiling height in metres (synced with 2D Floor Plan) and optionally match wall, feature wall, floor, ceiling finishes, lighting, and theme to a reference room.",
-          inputSchema: SetRoomDimensionsInputSchema,
-        }),
-        build_custom_object: tool({
-          description:
-            "Build a custom multi-part 3D piece from a description or attached reference photo with exact dimensions (add new or replace an existing object in place).",
-          inputSchema: BuildCustomObjectInputSchema,
-        }),
-        add_object: tool({
-          description: "Add a furniture piece, lamp, rug, plant, or artwork to the active 3D room.",
-          inputSchema: AddObjectInputSchema,
-        }),
-        remove_object: tool({
-          description: "Remove an existing piece from the active 3D room by objectId.",
-          inputSchema: RemoveObjectInputSchema,
-        }),
-        replace_object: tool({
-          description: "Swap an existing piece in place with a different silhouette from the catalogue.",
-          inputSchema: ReplaceObjectInputSchema,
-        }),
-        move_object: tool({
-          description: "Move an existing object by relative delta metres, explicit coordinates, or a named placement.",
-          inputSchema: MoveObjectInputSchema,
-        }),
-        rotate_object: tool({
-          description: "Rotate an existing object by relative degrees or to an absolute yaw angle.",
-          inputSchema: RotateObjectInputSchema,
-        }),
-        resize_object: tool({
-          description: "Resize an existing object by percentage (e.g. 90 for 10% smaller) or explicit dimensions.",
-          inputSchema: ResizeObjectInputSchema,
-        }),
-        set_part_color: tool({
-          description: "Change the colour (hex) of a piece or one of its parts.",
-          inputSchema: SetPartColorInputSchema,
-        }),
-        set_part_material: tool({
-          description: "Change the material finish of a piece or part (e.g. velvet, boucle, oak, marble, brass).",
-          inputSchema: SetPartMaterialInputSchema,
-        }),
-        set_surface_material: tool({
-          description: "Change the material or paint colour of the room walls, feature wall, floor, or ceiling.",
-          inputSchema: SetSurfaceMaterialInputSchema,
-        }),
-        apply_theme: tool({
-          description: "Apply a curated Auréve collection theme (or 'bespoke' blank white studio) to the room.",
-          inputSchema: ApplyThemeInputSchema,
-        }),
-        set_lighting: tool({
-          description: "Switch the room lighting mood between daylight, golden, evening, and night.",
-          inputSchema: SetLightingInputSchema,
-        }),
-        set_viewpoint: tool({
-          description: "Glide the 3D camera to a room camera viewpoint.",
-          inputSchema: SetViewpointInputSchema,
-        }),
-        toggle_moving_part: tool({
-          description: "Open or close a drawer, door, or curtains, or toggle a ceiling fan or light.",
-          inputSchema: ToggleMovingPartInputSchema,
-        }),
+    const stream = createUIMessageStream({
+      execute: async ({ writer }) => {
+        let sentStart = false;
+        let lastErrText = "Unable to reach the design model right now.";
+
+        for (let idx = 0; idx < modelChain.length; idx++) {
+          const candidate = modelChain[idx]!;
+          let emittedMeaningful = false;
+          let hitPreOutputError = false;
+
+          try {
+            const result = streamText({
+              model: candidate.model,
+              system: systemPrompt,
+              messages: modelMessages,
+              maxOutputTokens: MAX_AI_OUTPUT_TOKENS,
+              maxRetries: 0,
+              stopWhen: stepCountIs(5),
+              tools,
+            });
+
+            const uiStream = result.toUIMessageStream();
+            for await (const chunk of uiStream) {
+              if (chunk.type === "error" && !emittedMeaningful && idx < modelChain.length - 1) {
+                lastErrText = chunk.errorText || lastErrText;
+                hitPreOutputError = true;
+                break;
+              }
+              if (chunk.type === "start") {
+                if (sentStart) continue;
+                sentStart = true;
+              }
+              if (
+                chunk.type === "text-delta" ||
+                chunk.type === "tool-input-available" ||
+                chunk.type === "tool-input-start"
+              ) {
+                emittedMeaningful = true;
+              }
+              writer.write(chunk);
+            }
+
+            if (!hitPreOutputError) {
+              return;
+            }
+          } catch (err) {
+            lastErrText = err instanceof Error ? err.message : lastErrText;
+            if (emittedMeaningful || idx === modelChain.length - 1) {
+              writer.write({ type: "error", errorText: lastErrText });
+              return;
+            }
+          }
+        }
+
+        writer.write({ type: "error", errorText: lastErrText });
       },
     });
 
-    return result.toUIMessageStreamResponse();
+    return createUIMessageStreamResponse({ stream });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unable to reach the design model right now.";
     return Response.json(

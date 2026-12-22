@@ -10,6 +10,8 @@ import {
   resolveEntryHref,
   type SearchEntry,
 } from "@/lib/search/catalog-index";
+import { searchVaultItemsClient } from "@/lib/scene/vault-client";
+import type { VaultCatalogItem } from "@/lib/scene/vault-types";
 
 type CommandPaletteProps = {
   open: boolean;
@@ -42,6 +44,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [vaultMatches, setVaultMatches] = useState<VaultCatalogItem[]>([]);
+  const [vaultSearching, setVaultSearching] = useState(false);
   const [anchorRect, setAnchorRect] = useState<{
     left: number;
     right: number;
@@ -85,17 +89,61 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   );
   const activeThemeId = activeDesign?.themeId ?? "oak-heritage";
 
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setVaultMatches([]);
+      setVaultSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setVaultSearching(true);
+    const timer = setTimeout(() => {
+      void searchVaultItemsClient(
+        { q: trimmed, themeId: activeThemeId, limit: 10 },
+        controller.signal,
+      )
+        .then((res) => setVaultMatches(res.items))
+        .catch(() => {
+          if (!controller.signal.aborted) setVaultMatches([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setVaultSearching(false);
+        });
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeThemeId, open, query]);
+
   const flatEntries = useMemo<SearchEntry[]>(() => {
     const sections = queryCatalogSections(query, "All");
     const combined: SearchEntry[] = [];
     for (const sec of sections) {
       for (const entry of sec.entries) {
         combined.push(entry);
-        if (combined.length >= 16) return combined;
+        if (combined.length >= 14) break;
       }
+      if (combined.length >= 14) break;
+    }
+    for (const item of vaultMatches) {
+      combined.push({
+        id: item.id,
+        category: "Items",
+        label: item.name,
+        subtitle: `${item.themeLabel} · ${Math.round(item.dimsM.w * 100)}×${Math.round(item.dimsM.d * 100)} cm archive silhouette`,
+        keywords: item.tags.join(" "),
+        href: `/visualise?vaultItem=${encodeURIComponent(item.id)}#theme=${encodeURIComponent(item.themeId || activeThemeId)}&room=${encodeURIComponent(activeRoomId)}`,
+        themeId: item.themeId,
+        roomId: activeRoomId,
+      });
     }
     return combined;
-  }, [query]);
+  }, [activeRoomId, activeThemeId, query, vaultMatches]);
 
   useEffect(() => {
     if (!open) return;
@@ -113,7 +161,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const handleSelectEntry = useCallback(
     (entry: SearchEntry) => {
-      const targetHref = resolveEntryHref(entry, activeThemeId, activeRoomId);
+      const targetHref = entry.href.includes("vaultItem=")
+        ? entry.href
+        : resolveEntryHref(entry, activeThemeId, activeRoomId);
       handleClose();
       router.push(targetHref);
     },
@@ -415,7 +465,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         >
           {flatEntries.length === 0 ? (
             <p className="px-3 py-8 text-center text-sm opacity-60">
-              No matching spaces or pieces found for “{query}”.
+              {vaultSearching
+                ? `Searching Auréve Studio archive for “${query}”…`
+                : `No matching spaces or pieces found for “${query}”.`}
             </p>
           ) : (
             <div className="space-y-0.5">

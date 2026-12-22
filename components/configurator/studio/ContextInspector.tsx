@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -20,6 +20,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { searchVaultItemsClient } from "@/lib/scene/vault-client";
+import type { VaultCatalogItem } from "@/lib/scene/vault-types";
 import type { RoomTarget } from "@/components/configurator/rooms/ProceduralMaterials";
 import type { DesignState, RoomPack } from "@/lib/configurator/schema";
 import { copy } from "@/lib/copy";
@@ -446,6 +448,48 @@ export function ContextInspector({
     closestMaterialId: string;
     closestLabel: string;
   } | null>(null);
+  const [swapSearchQuery, setSwapSearchQuery] = useState("");
+  const [swapVaultItems, setSwapVaultItems] = useState<VaultCatalogItem[]>([]);
+  const [swapVaultLoading, setSwapVaultLoading] = useState(false);
+
+  const selectedObjCategory = selectedObjectProp?.category ?? null;
+  const activeThemeForSwap = sceneDoc?.themeId ?? state.themeId;
+
+  useEffect(() => {
+    if (activeTab !== "swap" || !open || !selectedObjCategory) return;
+    const trimmed = swapSearchQuery.trim();
+    if (trimmed.length < 2) {
+      setSwapVaultItems([]);
+      setSwapVaultLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSwapVaultLoading(true);
+    const timer = setTimeout(() => {
+      void searchVaultItemsClient(
+        {
+          q: trimmed,
+          themeId: activeThemeForSwap,
+          category: selectedObjCategory,
+          limit: 12,
+        },
+        controller.signal,
+      )
+        .then((res) => setSwapVaultItems(res.items))
+        .catch(() => {
+          if (!controller.signal.aborted) setSwapVaultItems([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSwapVaultLoading(false);
+        });
+    }, 280);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeTab, activeThemeForSwap, open, selectedObjCategory, swapSearchQuery]);
 
   const resolvedObject = useMemo<SceneObject | null>(() => {
     if (selectedObjectProp) return selectedObjectProp;
@@ -585,6 +629,7 @@ export function ContextInspector({
         data-glass-tone={isDark ? "dark" : "light"}
         data-lenis-prevent
         onWheel={(e) => e.stopPropagation()}
+        style={{ touchAction: "pan-y" }}
         className={`glass-surface-strong pointer-events-auto fixed inset-x-2 bottom-2 z-40 flex max-h-[66dvh] flex-col overflow-hidden rounded-3xl md:inset-x-auto md:right-6 md:bottom-20 md:w-[392px] md:max-h-[min(70dvh,560px)] md:rounded-2xl ${
           isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
         }`}
@@ -663,7 +708,7 @@ export function ContextInspector({
                     partKind: movingPartAction.partKind,
                   })
                 }
-                className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border px-3.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                className={`flex min-h-[42px] w-full touch-manipulation items-center justify-between gap-2 rounded-xl border px-3.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                   movingPartAction.isActive
                     ? glass.activePill
                     : isDark
@@ -695,6 +740,9 @@ export function ContextInspector({
                     disabled={readOnly}
                     aria-label={obj.category === "blinds" ? "Adjust blinds opening" : "Adjust curtain opening"}
                     value={Math.round((obj.state?.curtainOpen ?? 0.35) * 100)}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    style={{ touchAction: "none" }}
                     onChange={(e) =>
                       dispatchCmd({
                         type: "toggle_moving_part",
@@ -703,7 +751,7 @@ export function ContextInspector({
                         value: Number(e.currentTarget.value) / 100,
                       })
                     }
-                    className="h-2 w-full cursor-pointer accent-[#C89B54]"
+                    className="h-2 w-full cursor-pointer touch-none accent-[#C89B54]"
                   />
                 </label>
               ) : null}
@@ -985,7 +1033,73 @@ export function ContextInspector({
               <p className={`font-micro text-[10px] ${glass.muted}`}>
                 Swap silhouette in place (keeps compatible colours)
               </p>
-              {swapAlternatives.length === 0 ? (
+
+              <input
+                type="search"
+                value={swapSearchQuery}
+                onChange={(e) => setSwapSearchQuery(e.target.value)}
+                placeholder={`Search ${getCategoryLabel(obj.category).toLowerCase()} archive silhouettes...`}
+                aria-label="Search swap silhouettes"
+                className={`min-h-[38px] w-full appearance-none rounded-full border px-3.5 text-xs outline-none ring-0 transition-colors focus:outline-none focus:ring-0 ${
+                  isDark
+                    ? "border-[color-mix(in_srgb,var(--gold-400)_28%,transparent)] bg-black/25 text-[var(--ivory-50)] placeholder:text-[var(--ivory-50)]/45 focus:border-[var(--gold-400)]"
+                    : "border-[rgb(90_15_36_/_0.16)] bg-white/80 text-[#2A0C16] placeholder:text-[#2A0C16]/45 focus:border-[#5A0F24]"
+                }`}
+              />
+
+              {swapVaultLoading ? (
+                <p className={`text-[11px] ${glass.muted}`}>
+                  Searching archive silhouettes...
+                </p>
+              ) : null}
+
+              {swapVaultItems.length > 0 ? (
+                <div className="grid gap-2">
+                  {swapVaultItems.map((vaultAlt) => (
+                    <button
+                      key={vaultAlt.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        dispatchCmd({
+                          type: "replace_object",
+                          objectId: obj.id,
+                          newCatalogId: vaultAlt.id,
+                          preserveMaterials: false,
+                          label: vaultAlt.name,
+                          parametricSpec: vaultAlt.parametricSpec,
+                        })
+                      }
+                      className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors disabled:opacity-50 ${
+                        isDark
+                          ? "border-[color-mix(in_srgb,var(--gold-400)_28%,transparent)] bg-[var(--ivory-50)]/8 hover:border-[var(--gold-400)]/55"
+                          : "border-[rgb(90_15_36_/_0.16)] bg-[#FCF8F0] hover:border-[#5A0F24]/35"
+                      }`}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                            style={{ backgroundColor: vaultAlt.previewHex }}
+                            aria-hidden="true"
+                          />
+                          <span className={`truncate text-xs font-medium ${glass.heading}`}>
+                            {vaultAlt.name}
+                          </span>
+                        </div>
+                        <p className={`line-clamp-2 text-[11px] leading-snug ${glass.muted}`}>
+                          {vaultAlt.shortDesc}
+                        </p>
+                        <p className={`text-[10px] tabular-nums ${glass.muted}`}>
+                          {Math.round(vaultAlt.dimsM.w * 100)} × {Math.round(vaultAlt.dimsM.d * 100)} cm · {vaultAlt.themeLabel}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {swapAlternatives.length === 0 && swapVaultItems.length === 0 ? (
                 <p className={`text-xs ${glass.muted}`}>
                   No alternative silhouettes available for this piece yet.
                 </p>

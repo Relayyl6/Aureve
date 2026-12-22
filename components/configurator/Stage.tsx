@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Canvas, useFrame, useThree, type RootState } from "@react-three/fiber";
-import { Compass, Footprints, GripVertical, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { Compass, Footprints, GripVertical, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import * as THREE from "three";
 import type { DesignState, RoomPack } from "@/lib/configurator/schema";
 import { getTierRenderProfile, type DeviceTier } from "@/lib/configurator/tier";
@@ -40,7 +40,7 @@ import { LivingRoomScene } from "@/components/configurator/rooms/LivingRoomScene
 import { KitchenScene } from "@/components/configurator/rooms/KitchenScene";
 import { BedroomScene } from "@/components/configurator/rooms/BedroomScene";
 import { DiningRoomScene } from "@/components/configurator/rooms/DiningRoomScene";
-import { CameraRig } from "@/components/configurator/stage/CameraRig";
+import { CameraRig, type CameraNavMode } from "@/components/configurator/stage/CameraRig";
 import { SceneObjectsLayer } from "@/components/configurator/stage/SceneObjectsLayer";
 import { StudioLights } from "@/components/configurator/stage/StudioLights";
 import { PerfGuard } from "@/components/configurator/stage/PerfGuard";
@@ -1135,7 +1135,7 @@ export function Stage({
   const { isReduced } = useMotionLevel();
   const activePreset = sceneDoc?.lighting.preset ?? state.lighting.preset;
   const isDark = isDarkProp ?? (activePreset === "evening" || activePreset === "night");
-  const [navMode, setNavMode] = useState<"look" | "walk">("look");
+  const [navMode, setNavMode] = useState<CameraNavMode>("look");
   const [cameraActionSignal, setCameraActionSignal] = useState<{
     seq: number;
     kind: "zoom-in" | "zoom-out" | "reset";
@@ -1174,6 +1174,8 @@ export function Stage({
   const afterGroupRef = useRef<THREE.Group>(null);
   const [compareSplit, setCompareSplit] = useState(0);
   const [isSplitting, setIsSplitting] = useState(false);
+  const compareDownXRef = useRef<number | null>(null);
+  const compareStartSplitRef = useRef<number>(0);
   const hoverPillRef = useRef<HTMLDivElement>(null);
   const pointerPosRef = useRef<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -1379,6 +1381,7 @@ export function Stage({
       className="relative h-full w-full select-none"
       style={{
         cursor: hoveredObject || hoveredTarget ? "pointer" : "grab",
+        touchAction: "none",
       }}
     >
       <CanvasErrorGuard onFallback={onContextLost}>
@@ -1509,13 +1512,16 @@ export function Stage({
 
           <div
             style={{
-              left: compareSplit <= 0.005 ? "10px" : `${(compareSplit * 100).toFixed(2)}%`,
+              left: compareSplit <= 0.005 ? "14px" : `${(compareSplit * 100).toFixed(2)}%`,
+              transform: compareSplit <= 0.005 ? "none" : "translateX(-50%)",
             }}
-            className="pointer-events-none fixed top-[calc(var(--studio-top,72px)+14px)] bottom-[82px] -translate-x-1/2 md:bottom-6"
+            className="pointer-events-none fixed top-[calc(var(--studio-top,72px)+14px)] bottom-[82px] md:bottom-6"
           >
             {/* Full-height subtle vertical dividing hairline */}
             <div
-              className={`mx-auto h-full w-[1.5px] ${
+              className={`h-full w-[1.5px] ${
+                compareSplit <= 0.005 ? "ml-[14px]" : "mx-auto"
+              } ${
                 compareSplit > 0.005
                   ? "bg-[var(--gold-400)] shadow-[0_0_12px_rgba(200,155,84,0.65)]"
                   : isDark
@@ -1524,35 +1530,50 @@ export function Stage({
               }`}
             />
 
-            {/* Tactile cursor/finger drag handle parked cleanly at left edge -> drag right to reveal Before/After */}
+            {/* Touch-safe cursor/finger drag & tap handle */}
             <div
               role="slider"
               tabIndex={0}
-              aria-label="Before and After comparison slider — drag right to compare"
+              aria-label="Before and After comparison slider — drag right or tap to compare"
               aria-valuemin={0}
-              aria-valuemax={97}
+              aria-valuemax={96}
               aria-valuenow={Math.round(compareSplit * 100)}
+              style={{ touchAction: "none" }}
               onKeyDown={(e) => {
                 if (e.key === "ArrowRight") {
                   e.preventDefault();
-                  setCompareSplit((prev) => Math.min(0.95, (prev <= 0.02 ? 0.5 : prev + 0.06)));
+                  setCompareSplit((prev) => Math.min(0.95, prev <= 0.02 ? 0.5 : prev + 0.06));
                 } else if (e.key === "ArrowLeft") {
                   e.preventDefault();
                   setCompareSplit((prev) => (prev <= 0.08 ? 0 : prev - 0.06));
+                } else if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setCompareSplit((prev) => (prev > 0.05 ? 0 : 0.5));
                 } else if (e.key === "Escape") {
                   setCompareSplit(0);
                 }
               }}
               onPointerDown={(e) => {
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Synthetic/touch browsers may reject capture
+                }
+                compareDownXRef.current = e.clientX;
+                compareStartSplitRef.current = compareSplit;
                 setIsSplitting(true);
-                updateCompareFromClientX(e.clientX);
               }}
               onPointerMove={(e) => {
                 if (!isSplitting) return;
                 e.stopPropagation();
-                updateCompareFromClientX(e.clientX);
+                const moved =
+                  compareDownXRef.current !== null
+                    ? Math.abs(e.clientX - compareDownXRef.current)
+                    : 99;
+                if (moved >= 6) {
+                  updateCompareFromClientX(e.clientX);
+                }
               }}
               onPointerUp={(e) => {
                 if (!isSplitting) return;
@@ -1562,21 +1583,40 @@ export function Stage({
                 } catch {
                   // Ignore if capture released
                 }
+                const moved =
+                  compareDownXRef.current !== null
+                    ? Math.abs(e.clientX - compareDownXRef.current)
+                    : 99;
+                compareDownXRef.current = null;
                 setIsSplitting(false);
-                if (compareSplit < 0.03) setCompareSplit(0);
+                if (moved < 6) {
+                  // Clean 1-tap toggle on mobile & desktop
+                  setCompareSplit(compareStartSplitRef.current > 0.05 ? 0 : 0.5);
+                } else if (compareSplit < 0.04) {
+                  setCompareSplit(0);
+                }
               }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                setCompareSplit((prev) => (prev > 0.05 ? 0 : 0.5));
+              onPointerCancel={(e) => {
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+                compareDownXRef.current = null;
+                setIsSplitting(false);
               }}
-              className={`glass-surface-stage glass-surface-interactive pointer-events-auto absolute top-1/2 flex -translate-y-1/2 cursor-ew-resize select-none items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-medium tracking-[0.12em] uppercase shadow-md transition-colors ${
-                compareSplit <= 0.015 ? "left-0 -translate-x-[6px]" : "left-1/2 -translate-x-1/2"
+              onLostPointerCapture={() => {
+                compareDownXRef.current = null;
+                setIsSplitting(false);
+              }}
+              className={`glass-surface-stage glass-surface-interactive pointer-events-auto absolute top-1/2 flex min-h-[40px] -translate-y-1/2 cursor-ew-resize touch-none select-none items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[10.5px] font-medium tracking-[0.12em] uppercase shadow-md transition-colors ${
+                compareSplit <= 0.005 ? "left-0" : "left-1/2 -translate-x-1/2"
               } ${isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"}`}
-              title="Drag right to compare Before / After (double-click to toggle)"
+              title="Tap or drag right to compare Before / After"
             >
               <GripVertical size={12} aria-hidden="true" className="opacity-75" />
-              <span>{compareSplit <= 0.015 ? "Before" : "Before / After"}</span>
-              {compareSplit <= 0.015 ? <span aria-hidden="true">›</span> : null}
+              <span>{compareSplit <= 0.005 ? "Before" : "Before / After"}</span>
+              {compareSplit <= 0.005 ? <span aria-hidden="true">›</span> : null}
             </div>
           </div>
         </div>
@@ -1598,12 +1638,12 @@ export function Stage({
         <span>{hoveredLabel ?? ""}</span>
       </div>
 
-      {/* Mobile (< md) Thumb Camera Capsule: switch between 1-finger Look / Floor Walk + 1-tap Zoom & Reset */}
+      {/* Camera Mode Capsule (Desktop & Mobile): Orbit · 360° Turnaround · Walk + Zoom & Reset */}
       <div
         role="toolbar"
-        aria-label="Mobile 3D camera controls"
+        aria-label="3D camera navigation mode"
         data-glass-tone={isDark ? "dark" : "light"}
-        className={`glass-surface-stage fixed right-2.5 bottom-[126px] z-20 flex flex-col items-center gap-1 rounded-full p-1 transition-opacity duration-150 md:hidden ${
+        className={`glass-surface-stage fixed right-2.5 bottom-[126px] z-20 flex flex-col items-center gap-1 rounded-full p-1 transition-opacity duration-150 md:right-4 md:bottom-14 md:flex-row md:px-1.5 ${
           isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
         } ${hideNavigationHud ? "pointer-events-none opacity-0" : "pointer-events-auto"}`}
       >
@@ -1611,36 +1651,53 @@ export function Stage({
           type="button"
           aria-pressed={navMode === "look"}
           onClick={() => setNavMode("look")}
-          aria-label="Look around mode (1-finger orbit)"
-          title="Look"
-          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+          aria-label="Orbit view mode"
+          title="Orbit view"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors md:w-auto md:gap-1.5 md:px-3 ${
             navMode === "look"
               ? "bg-[#4A0E1E] text-[#FAF9F6] [[data-surface=dark]_&]:bg-[#E8C98F] [[data-surface=dark]_&]:text-[#16050B]"
               : "hover:bg-current/10"
           }`}
         >
-          <Compass size={16} aria-hidden="true" />
+          <Compass size={15} aria-hidden="true" />
+          <span className="hidden text-[11px] font-medium md:inline">Orbit</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={navMode === "turn"}
+          onClick={() => setNavMode("turn")}
+          aria-label="360° turnaround mode (look around from where you stand)"
+          title="360° Turnaround"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors md:w-auto md:gap-1.5 md:px-3 ${
+            navMode === "turn"
+              ? "bg-[#4A0E1E] text-[#FAF9F6] [[data-surface=dark]_&]:bg-[#E8C98F] [[data-surface=dark]_&]:text-[#16050B]"
+              : "hover:bg-current/10"
+          }`}
+        >
+          <RotateCw size={15} aria-hidden="true" />
+          <span className="hidden text-[11px] font-medium md:inline">Turn 360°</span>
         </button>
         <button
           type="button"
           aria-pressed={navMode === "walk"}
           onClick={() => setNavMode("walk")}
-          aria-label="Walk across floor mode (1-finger glide)"
-          title="Walk"
-          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+          aria-label="Walk across floor mode"
+          title="Walk across floor"
+          className={`inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors md:w-auto md:gap-1.5 md:px-3 ${
             navMode === "walk"
               ? "bg-[#4A0E1E] text-[#FAF9F6] [[data-surface=dark]_&]:bg-[#E8C98F] [[data-surface=dark]_&]:text-[#16050B]"
               : "hover:bg-current/10"
           }`}
         >
           <Footprints size={15} aria-hidden="true" />
+          <span className="hidden text-[11px] font-medium md:inline">Walk</span>
         </button>
-        <span aria-hidden="true" className="my-0.5 h-px w-5 bg-current/15" />
+        <span aria-hidden="true" className="my-0.5 h-px w-5 bg-current/15 md:my-0 md:mx-0.5 md:h-5 md:w-px" />
         <button
           type="button"
           onClick={() => triggerCameraAction("zoom-in")}
           aria-label="Step closer"
-          title="Closer"
+          title="Step closer"
           className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
         >
           <ZoomIn size={15} aria-hidden="true" />
@@ -1649,7 +1706,7 @@ export function Stage({
           type="button"
           onClick={() => triggerCameraAction("zoom-out")}
           aria-label="Step back"
-          title="Wider"
+          title="Step back"
           className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
         >
           <ZoomOut size={15} aria-hidden="true" />
@@ -1658,16 +1715,20 @@ export function Stage({
           type="button"
           onClick={() => triggerCameraAction("reset")}
           aria-label="Recentre room view"
-          title="Recentre"
+          title="Recentre room view"
           className="inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors hover:bg-current/10"
         >
           <RotateCcw size={14} aria-hidden="true" />
         </button>
       </div>
 
-      {/* Subtle studio orbit hint (xl+ only so tablet viewpoint dock never collides) */}
+      {/* Subtle studio orbit hint (xl+ only) */}
       <div className="pointer-events-none absolute right-4 bottom-4 z-10 hidden rounded-full border border-[rgb(43_26_31_/_0.14)] bg-[var(--ivory-50)]/85 px-3 py-1 text-[11px] text-[var(--ink-muted)] backdrop-blur-sm xl:block">
-        Click any piece to move or style · Drag anywhere to look around
+        {navMode === "turn"
+          ? "360° Turnaround active · Drag anywhere to look around from where you stand"
+          : navMode === "walk"
+            ? "Walk mode active · Drag to glide smoothly across the room"
+            : "Click any piece to stay in place & style · Toggle Turn 360° to look behind you"}
       </div>
     </div>
   );

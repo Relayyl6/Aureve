@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { LazyMotion, domAnimation, m } from "motion/react";
 import { PillButton } from "@/components/ui/PillButton";
 import { LookbookSection } from "@/components/marketing/LookbookSection";
@@ -388,17 +388,7 @@ function AnimatedStepVisual({
 export function HomeAnimatedSections() {
   const { isReduced } = useMotionLevel();
   const [activeMobileStep, setActiveMobileStep] = useState(0);
-  const [showBackToGallery, setShowBackToGallery] = useState(false);
   const mobileDeckRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onScroll = () => {
-      setShowBackToGallery(window.scrollY > 420);
-    };
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
 
   const jumpToMobileStep = (idx: number) => {
     setActiveMobileStep(idx);
@@ -415,20 +405,6 @@ export function HomeAnimatedSections() {
 
   return (
     <LazyMotion features={domAnimation}>
-      {/* Unmistakable quick return from Overview / Lookbook back up into the 3D Gallery */}
-      {showBackToGallery ? (
-        <button
-          type="button"
-          onClick={() =>
-            window.scrollTo({ top: 0, behavior: isReduced ? "auto" : "smooth" })
-          }
-          aria-label="Scroll back up to 3D Gallery"
-          className="glass-surface fixed right-4 bottom-5 z-30 inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[rgb(255_252_247_/_0.88)] px-4 py-1.5 font-mono text-[10px] tracking-[0.14em] uppercase text-[#2A0C16] shadow-[0_10px_28px_rgba(24,10,15,0.14)] backdrop-blur-md transition-colors hover:bg-[#4A0E1E] hover:text-[#FAF9F6] sm:right-7 sm:bottom-7 [[data-appearance=burgundy]_&]:border-[#E8C98F]/35 [[data-appearance=burgundy]_&]:bg-[rgb(24_5_11_/_0.82)] [[data-appearance=burgundy]_&]:text-[#E8C98F] [[data-appearance=burgundy]_&]:hover:bg-[#E8C98F] [[data-appearance=burgundy]_&]:hover:text-[#16050B]"
-        >
-          ↑ 3D Gallery
-        </button>
-      ) : null}
-
       {/* Part 1: How It Works — Interactive mobile step deck (< md) + choreographed 4-step editorial flow (md+) */}
       <section
         id="how-it-works"

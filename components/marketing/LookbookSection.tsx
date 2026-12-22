@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ElongatedO } from "@/components/brand/ElongatedO";
 import type { LookbookPhotoItem } from "@/lib/lookbook/server-catalog";
 import { useMotionLevel } from "@/lib/motion/useMotionLevel";
@@ -161,12 +161,26 @@ export function LookbookSection() {
   const startedPrefetchRef = useRef(false);
 
   const offsetPxRef = useRef(0);
+  const headerRightRef = useRef<number | null>(null);
+  const pendingRecycleSpanRef = useRef(0);
+  const isRecyclingRef = useRef(false);
   const isPausedRef = useRef(false);
   const dragRef = useRef<{ active: boolean; startX: number; startOffset: number }>({
     active: false,
     startX: 0,
     startOffset: 0,
   });
+
+  useEffect(() => {
+    const measureHeader = () => {
+      const rect = headerRef.current?.getBoundingClientRect();
+      headerRightRef.current = rect ? rect.right : null;
+    };
+    measureHeader();
+    window.addEventListener("resize", measureHeader);
+    void document.fonts?.ready?.then(measureHeader);
+    return () => window.removeEventListener("resize", measureHeader);
+  }, []);
 
   const promoteColumnsFromBuffer = useCallback(() => {
     let added = false;
@@ -250,74 +264,97 @@ export function LookbookSection() {
     });
   }, [pumpQueueFromServer]);
 
-  const syncTrack = useCallback(() => {
+  const applyVisualTransforms = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
 
-    // Recycle scrolled-off leftmost Bento column & promote next decoded Bento column
-    let firstChild = track.firstElementChild as HTMLElement | null;
-    while (firstChild && decodedBufferRef.current.length >= 2) {
-      const style = window.getComputedStyle(track);
-      const gap = parseFloat(style.columnGap || style.gap || "18") || 18;
-      const itemSpan = firstChild.offsetWidth + gap;
-      if (offsetPxRef.current < itemSpan + 48) break;
-
-      const nextCol = buildNextBentoColumn(
-        decodedBufferRef.current,
-        patternCounterRef.current++,
-        `lb-col-${++colCounterRef.current}`,
-      );
-      if (!nextCol) break;
-
-      offsetPxRef.current -= itemSpan;
-      columnsRef.current = [...columnsRef.current.slice(1), nextCol];
-      setColumns(columnsRef.current);
-
-      firstChild = track.firstElementChild as HTMLElement | null;
-      if (decodedBufferRef.current.length < LOW_BUFFER_ITEMS && !fetchingRef.current) {
-        void pumpQueueFromServer();
-      }
-    }
+    const vw = window.innerWidth || 1440;
+    const isMobile = vw < 640;
+    const gap = isMobile ? 10 : 14;
+    const padLeft = isMobile ? 12 : 20;
 
     if (offsetPxRef.current < 0) offsetPxRef.current = 0;
 
     track.style.transform = `translate3d(${-offsetPxRef.current.toFixed(2)}px, 0, 0)`;
 
-    // Dynamic compression under top-left "The Lookbook" header:
-    // Full-height Bento columns entering from the right compress smoothly in BOTH height & width
-    // (anchored at bottom edge `50% 100%`) to accommodate the headline cleanly.
-    const vw = window.innerWidth || 1440;
-    const isMobile = vw < 640;
-    const trackH = track.clientHeight || 820;
-    const headerRect = headerRef.current?.getBoundingClientRect();
-    const headerZoneRight = headerRect
-      ? Math.max(headerRect.right + (isMobile ? 16 : 64), vw * (isMobile ? 0.85 : 0.42))
-      : vw * (isMobile ? 0.85 : 0.42);
-    const fadeStart = headerZoneRight + (isMobile ? 100 : 190);
-    const fadeEnd = headerZoneRight - (isMobile ? 40 : 70);
+    const headerRight =
+      headerRightRef.current ?? vw * (isMobile ? 0.72 : 0.44);
+    const fadeStart = headerRight + (isMobile ? 56 : 110);
+    const fadeEnd = headerRight - (isMobile ? 22 : 36);
 
     const children = track.children;
+    let logicalX = padLeft;
+    let shiftAccum = 0;
+
     for (let i = 0; i < children.length; i += 1) {
       const colEl = children[i] as HTMLElement;
+      const innerEl = colEl.firstElementChild as HTMLElement | null;
       const baseW = Number(isMobile ? colEl.dataset.mobileW : colEl.dataset.desktopW) || 340;
-      const colScreenX = colEl.offsetLeft - offsetPxRef.current;
-      const colFocusX = colScreenX + (colEl.offsetWidth || baseW) * 0.42;
+      const colScreenX = logicalX - offsetPxRef.current - shiftAccum;
+      const colTriggerX = colScreenX + baseW * 0.12;
 
-      if (isReduced) {
-        colEl.style.width = `${baseW}px`;
-        colEl.style.height = `${trackH}px`;
-        continue;
+      if (innerEl) {
+        if (isReduced) {
+          innerEl.style.transform = "translate3d(0px, 0, 0) scale(1)";
+        } else {
+          const compress = smoothstep(fadeStart, fadeEnd, colTriggerX);
+          const scale = 1 - compress * (isMobile ? 0.18 : 0.16);
+          const shrinkHalf = baseW * (1 - scale) * 0.5;
+          const tx = -shiftAccum - shrinkHalf;
+          shiftAccum += shrinkHalf * 2;
+          innerEl.style.transform = `translate3d(${tx.toFixed(2)}px, 0, 0) scale(${scale.toFixed(4)})`;
+        }
       }
 
-      // 0 on the right (full page height), 1 inside the top-left header zone.
-      // Drive real width & height cleanly in flex items-end so spacing stays tightly locked!
-      const compress = smoothstep(fadeStart, fadeEnd, colFocusX);
-      const nextW = baseW * (1 - compress * 0.22);
-      const nextH = trackH * (1 - compress * 0.27);
-      colEl.style.width = `${nextW.toFixed(1)}px`;
-      colEl.style.height = `${nextH.toFixed(1)}px`;
+      logicalX += baseW + gap;
     }
-  }, [isReduced, pumpQueueFromServer]);
+  }, [isReduced]);
+
+  const syncTrack = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+
+    const vw = window.innerWidth || 1440;
+    const isMobile = vw < 640;
+    const gap = isMobile ? 10 : 14;
+
+    applyVisualTransforms();
+
+    // Queue DOM recycle without shifting offsetPxRef prematurely (adjusted atomically in useLayoutEffect)
+    if (!isRecyclingRef.current && decodedBufferRef.current.length >= 2) {
+      const firstChild = track.firstElementChild as HTMLElement | null;
+      if (firstChild) {
+        const baseFirstW =
+          Number(isMobile ? firstChild.dataset.mobileW : firstChild.dataset.desktopW) || 320;
+        const itemSpan = baseFirstW + gap;
+        if (offsetPxRef.current >= itemSpan + 48) {
+          const nextCol = buildNextBentoColumn(
+            decodedBufferRef.current,
+            patternCounterRef.current++,
+            `lb-col-${++colCounterRef.current}`,
+          );
+          if (nextCol) {
+            isRecyclingRef.current = true;
+            pendingRecycleSpanRef.current += itemSpan;
+            columnsRef.current = [...columnsRef.current.slice(1), nextCol];
+            setColumns(columnsRef.current);
+            if (decodedBufferRef.current.length < LOW_BUFFER_ITEMS && !fetchingRef.current) {
+              void pumpQueueFromServer();
+            }
+          }
+        }
+      }
+    }
+  }, [applyVisualTransforms, pumpQueueFromServer]);
+
+  useLayoutEffect(() => {
+    if (pendingRecycleSpanRef.current > 0) {
+      offsetPxRef.current = Math.max(0, offsetPxRef.current - pendingRecycleSpanRef.current);
+      pendingRecycleSpanRef.current = 0;
+    }
+    isRecyclingRef.current = false;
+    applyVisualTransforms();
+  }, [columns, applyVisualTransforms]);
 
   useEffect(() => {
     let raf = 0;
@@ -490,7 +527,7 @@ export function LookbookSection() {
 
       {/* Full-Viewport-Height Edge-to-Edge Bento Infinite Marquee (hover keeps gliding; press & hold pauses) */}
       <div
-        className="relative h-full w-full overflow-hidden py-4 sm:py-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
+        className="relative h-full w-full overflow-hidden pt-[74px] pb-4 sm:pt-[86px] sm:pb-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -511,9 +548,14 @@ export function LookbookSection() {
                   data-mobile-w={col.mobileW}
                   data-desktop-w={col.desktopW}
                   style={{ width: `${baseW}px`, height: "100%" }}
-                  className="flex shrink-0 flex-col"
+                  className="shrink-0"
                 >
-                  {renderTile(col.items[0])}
+                  <div
+                    style={{ transformOrigin: "50% 100%", backfaceVisibility: "hidden" }}
+                    className="flex h-full w-full flex-col will-change-transform"
+                  >
+                    {renderTile(col.items[0])}
+                  </div>
                 </div>
               );
             }
@@ -524,10 +566,15 @@ export function LookbookSection() {
                 data-mobile-w={col.mobileW}
                 data-desktop-w={col.desktopW}
                 style={{ width: `${baseW}px`, height: "100%" }}
-                className="flex shrink-0 flex-col gap-2.5 sm:gap-3.5"
+                className="shrink-0"
               >
-                {renderTile(col.items[0], { flexGrow: col.topFlex, flexBasis: 0 })}
-                {renderTile(col.items[1], { flexGrow: col.bottomFlex, flexBasis: 0 })}
+                <div
+                  style={{ transformOrigin: "50% 100%", backfaceVisibility: "hidden" }}
+                  className="flex h-full w-full flex-col gap-2.5 will-change-transform sm:gap-3.5"
+                >
+                  {renderTile(col.items[0], { flexGrow: col.topFlex, flexBasis: 0 })}
+                  {renderTile(col.items[1], { flexGrow: col.bottomFlex, flexBasis: 0 })}
+                </div>
               </div>
             );
           })}

@@ -121,20 +121,20 @@ export const ROOM_VIEWPOINTS: Record<string, Record<string, ViewpointPose>> = {
     window: { position: [-1.15, 1.44, 0.85], target: [2.15, 1.32, 0.05] },
     vp_window: { position: [-1.15, 1.44, 0.85], target: [2.15, 1.32, 0.05] },
     media: { position: [-1.35, 1.45, 1.35], target: [2.1, 1.0, -0.2] },
-    corner: { position: [1.95, 1.62, 1.9], target: [-0.55, 0.95, -0.8] },
-    vp_corner: { position: [1.95, 1.62, 1.9], target: [-0.55, 0.95, -0.8] },
+    corner: { position: [0.95, 1.72, 1.15], target: [-0.85, 0.92, -0.75] },
+    vp_corner: { position: [0.95, 1.72, 1.15], target: [-0.85, 0.92, -0.75] },
   },
   "kitchen-01": {
     vp_hero: { position: [0.35, 1.68, 2.42], target: [0, 0.95, -0.55] },
     vp_island: { position: [1.65, 1.42, 1.72], target: [-0.05, 0.86, 0.05] },
     vp_cabinetry: { position: [-1.15, 1.55, 1.55], target: [0.05, 1.18, -1.55] },
     vp_window: { position: [-1.1, 1.46, 0.82], target: [2.05, 1.38, 0.12] },
-    vp_corner: { position: [1.95, 1.65, 1.95], target: [-0.45, 1.05, -0.85] },
+    vp_corner: { position: [0.92, 1.72, 1.12], target: [-0.65, 1.0, -0.75] },
   },
   "bedroom-01": {
     vp_hero: { position: [0.3, 1.62, 2.38], target: [-0.12, 0.9, -0.58] },
     vp_bed: { position: [1.38, 1.38, 1.58], target: [-0.2, 0.78, -0.92] },
-    vp_corner: { position: [0.75, 1.42, 1.75], target: [-1.85, 0.75, 0.85] },
+    vp_corner: { position: [0.78, 1.58, 1.18], target: [-1.15, 0.85, -0.25] },
     vp_wardrobe: { position: [-1.25, 1.5, 1.35], target: [2.1, 1.25, -0.05] },
     vp_window: { position: [-1.08, 1.46, 0.85], target: [2.1, 1.32, 0.05] },
   },
@@ -143,7 +143,7 @@ export const ROOM_VIEWPOINTS: Record<string, Record<string, ViewpointPose>> = {
     vp_table: { position: [1.6, 1.38, 1.62], target: [0, 0.76, 0.08] },
     vp_credenza: { position: [-1.2, 1.48, 1.55], target: [0.1, 1.05, -1.65] },
     vp_window: { position: [-1.1, 1.46, 0.82], target: [2.1, 1.32, 0.05] },
-    vp_corner: { position: [1.95, 1.65, 1.9], target: [-0.45, 0.95, -0.55] },
+    vp_corner: { position: [0.92, 1.72, 1.12], target: [-0.65, 0.95, -0.65] },
   },
 };
 
@@ -171,6 +171,22 @@ export function resolveDynamicRoomViewpoint(
 
   const halfW = roomDims.widthM / 2;
   const halfD = roomDims.depthM / 2;
+
+  if (viewpointId === "corner" || viewpointId === "vp_corner") {
+    // Frame an unobstructed diagonal overview well clear of any floor lamps or corner plants
+    return {
+      position: [
+        Math.max(0.55, halfW * 0.36),
+        Math.min(roomDims.heightM - 0.32, 1.74),
+        Math.max(0.55, halfD * 0.42),
+      ],
+      target: [
+        -Math.max(0.45, halfW * 0.38),
+        Math.min(roomDims.heightM - 0.45, 0.95),
+        -Math.max(0.45, halfD * 0.38),
+      ],
+    };
+  }
 
   if (viewpointId === "window" || viewpointId === "vp_window") {
     const win = openings?.find((o) => o.kind === "window");

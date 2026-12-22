@@ -11,6 +11,7 @@ import {
   HouseTypeIdSchema,
   ParametricPartSchema,
   type MaterialChoice,
+  type ParametricPart,
   type SceneDocument,
   type SceneObject,
 } from "./schema";
@@ -287,6 +288,28 @@ function clampChildXZ(
 /**
  * Executes a single validated SceneCommand against a SceneDocument immutably.
  */
+function normalizeFloorParametricParts(
+  parts: ParametricPart[],
+  anchor: string,
+): ParametricPart[] {
+  if (anchor !== "floor" || parts.length === 0) return parts;
+  let minY = Number.POSITIVE_INFINITY;
+  for (const p of parts) {
+    const halfY = p.size[1] / 2;
+    const bottomY = p.position[1] - halfY;
+    if (bottomY < minY) minY = bottomY;
+  }
+  if (!Number.isFinite(minY) || Math.abs(minY) <= 0.012) return parts;
+  return parts.map((p) => ({
+    ...p,
+    position: [
+      p.position[0],
+      Math.round((p.position[1] - minY) * 1000) / 1000,
+      p.position[2],
+    ] as [number, number, number],
+  }));
+}
+
 export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): CommandExecutionResult {
   const parsed = SceneCommandSchema.safeParse(rawCmd);
   if (!parsed.success) {
@@ -321,6 +344,14 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         for (const p of cat.parts) {
           parts[p.id] = { materialId: p.defaultMaterialId, tint: p.defaultColor };
         }
+      } else if (cmd.parametricSpec) {
+        for (const p of cmd.parametricSpec.parts) {
+          parts[p.id] = {
+            materialId: p.metalness > 0.5 ? "mat_brass" : p.roughness < 0.35 ? "mat_marble" : "mat_097",
+            tint: p.color,
+            customColor: p.color,
+          };
+        }
       }
 
       const baseObj: SceneObject = {
@@ -343,7 +374,10 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         visible: true,
         parametricSpec: cmd.parametricSpec
           ? {
-              parts: cmd.parametricSpec.parts,
+              parts: normalizeFloorParametricParts(
+                cmd.parametricSpec.parts,
+                cmd.parametricSpec.anchor,
+              ),
               sourcePrompt: cmd.parametricSpec.sourcePrompt,
               sizeAssumption: cmd.parametricSpec.sizeAssumption,
             }
@@ -430,8 +464,20 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         existing.dimsM = { ...cmd.parametricSpec.dimsM };
         existing.transform.scale = [1, 1, 1];
         existing.visible = true;
+        const nextParts: Record<string, MaterialChoice> = {};
+        for (const p of cmd.parametricSpec.parts) {
+          nextParts[p.id] = {
+            materialId: p.metalness > 0.5 ? "mat_brass" : p.roughness < 0.35 ? "mat_marble" : "mat_097",
+            tint: p.color,
+            customColor: p.color,
+          };
+        }
+        existing.parts = nextParts;
         existing.parametricSpec = {
-          parts: cmd.parametricSpec.parts,
+          parts: normalizeFloorParametricParts(
+            cmd.parametricSpec.parts,
+            cmd.parametricSpec.anchor,
+          ),
           sourcePrompt: cmd.parametricSpec.sourcePrompt,
           sizeAssumption: cmd.parametricSpec.sizeAssumption,
         };
@@ -772,6 +818,14 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         tint: cmd.tint ?? target.parts[cmd.partId]?.tint,
         pattern: cmd.pattern,
       };
+      if (cmd.tint && target.parametricSpec) {
+        target.parametricSpec = {
+          ...target.parametricSpec,
+          parts: target.parametricSpec.parts.map((p) =>
+            p.id === cmd.partId ? { ...p, color: cmd.tint! } : p,
+          ),
+        };
+      }
       return {
         ok: true,
         nextDoc: next,
@@ -794,6 +848,14 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
       }
       const prev = target.parts[cmd.partId] ?? { materialId: "mat_097" };
       target.parts[cmd.partId] = { ...prev, tint: cmd.color, customColor: cmd.color };
+      if (target.parametricSpec) {
+        target.parametricSpec = {
+          ...target.parametricSpec,
+          parts: target.parametricSpec.parts.map((p) =>
+            p.id === cmd.partId ? { ...p, color: cmd.color } : p,
+          ),
+        };
+      }
       return {
         ok: true,
         nextDoc: next,
