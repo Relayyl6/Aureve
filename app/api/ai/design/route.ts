@@ -419,6 +419,9 @@ export async function POST(request: Request): Promise<Response> {
 
           try {
             let capturedPreOutputError: string | null = null;
+            const googleThinkingConfig = candidate.modelId.startsWith("gemini-3")
+              ? { thinkingLevel: "low" as const }
+              : { thinkingBudget: 1024 };
             const result = streamText({
               model: candidate.model,
               system: systemPrompt,
@@ -426,6 +429,10 @@ export async function POST(request: Request): Promise<Response> {
               maxOutputTokens: MAX_AI_OUTPUT_TOKENS,
               maxRetries: 0,
               stopWhen: stepCountIs(5),
+              providerOptions:
+                candidate.provider === "google"
+                  ? { google: { thinkingConfig: googleThinkingConfig } }
+                  : undefined,
               tools,
               onError: ({ error }) => {
                 const msg = error instanceof Error ? error.message : String(error ?? "");

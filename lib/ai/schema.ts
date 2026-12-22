@@ -20,7 +20,7 @@ export const AiParametricPartSchema = z.object({
 
 export const MAX_AI_MESSAGES = 36;
 export const MAX_AI_PAYLOAD_BYTES = 3_500_000;
-export const MAX_AI_OUTPUT_TOKENS = 4096;
+export const MAX_AI_OUTPUT_TOKENS = 8192;
 
 export const AiAttachmentIntentSchema = z.enum(["room_style", "swap_piece", "custom_piece"]);
 export type AiAttachmentIntent = z.infer<typeof AiAttachmentIntentSchema>;
