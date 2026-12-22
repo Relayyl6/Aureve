@@ -8,7 +8,7 @@ import {
   type UIMessage,
 } from "ai";
 import { GALLERY_PREFERENCE_THEMES } from "@/lib/gallery/theme-collections";
-import { resolveAiModelChain } from "@/lib/ai/provider";
+import { markAiModelUnavailable, resolveAiModelChain } from "@/lib/ai/provider";
 import {
   AddObjectInputSchema,
   AiDesignRequestSchema,
@@ -138,6 +138,11 @@ function buildSystemPrompt(
     "When the user refers to 'this', 'it', or 'the selected piece', use the selectedObjectId shown below if present.",
     "For multi-part design requests, combine multiple room tool calls cleanly in one response so the client can preview and Keep or Undo them together.",
     "After applying tools, summarise briefly in 1–3 calm sentences what changed and note any assumed dimensions clearly.",
+    "",
+    "OPERABLE SPATIAL & ROOM COMMAND GUIDE:",
+    "- Room coordinates: origin [0,0,0] is floor center. -X is west wall, +X is east/window wall, -Z is north/media wall, +Z is south/entry wall, Y is vertical height (floor at y=0).",
+    "- Use `move_object` (named placement, explicit [x,y,z], or relative delta), `rotate_object` (angleDeg or deltaDeg), `resize_object` (scalePercent or exact widthM/depthM/heightM), `set_part_color`, `set_part_material`, and `set_surface_material` on ANY room item — including custom AI-built or Vault pieces!",
+    "- Use `toggle_moving_part` with partKind='drawer'|'door'|'curtain'|'light'|'fan' (or fractional value 0..1 for curtains/blinds), `set_lighting` ('daylight'|'golden'|'evening'|'night'), `set_viewpoint` ('entry'|'seating'|'window'|'media'|'corner'), and `apply_theme` seamlessly whenever requested.",
     ...extraDirectives,
     "",
     "EXISTING AURÉVE SITE FURNITURE CATALOGUE (plus 130 theme-adaptive SQLite Archive Vault pieces searchable via `search_catalog`):",
@@ -384,6 +389,7 @@ export async function POST(request: Request): Promise<Response> {
           let hitPreOutputError = false;
 
           try {
+            let capturedPreOutputError: string | null = null;
             const result = streamText({
               model: candidate.model,
               system: systemPrompt,
@@ -392,12 +398,28 @@ export async function POST(request: Request): Promise<Response> {
               maxRetries: 0,
               stopWhen: stepCountIs(5),
               tools,
+              onError: ({ error }) => {
+                const msg = error instanceof Error ? error.message : String(error ?? "");
+                capturedPreOutputError = msg;
+                if (msg.includes("quota") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429")) {
+                  markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
+                } else if (msg.includes("high demand") || msg.includes("503") || msg.includes("overloaded")) {
+                  markAiModelUnavailable(candidate.modelId, 3 * 60 * 1000);
+                }
+              },
             });
 
-            const uiStream = result.toUIMessageStream();
+            const uiStream = result.toUIMessageStream({
+              onError: () => capturedPreOutputError ?? "Temporary model unavailability.",
+            });
             for await (const chunk of uiStream) {
               if (chunk.type === "error" && !emittedMeaningful && idx < modelChain.length - 1) {
-                lastErrText = chunk.errorText || lastErrText;
+                lastErrText = capturedPreOutputError || chunk.errorText || lastErrText;
+                if (lastErrText.includes("429") || lastErrText.includes("quota")) {
+                  markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
+                } else if (lastErrText.includes("503") || lastErrText.includes("demand")) {
+                  markAiModelUnavailable(candidate.modelId, 3 * 60 * 1000);
+                }
                 hitPreOutputError = true;
                 break;
               }

@@ -61,7 +61,7 @@ PARAMETRIC 3D CONSTRUCTION BIBLE (CRITICAL FOR \`build_custom_object\`):
    • Floor / Table Lamp: Heavy cylindrical stone/marble plinth (y=0..0.05), machined brass collar, slender stem cylinder, optional cantilever neck arm, conical/drum pleated shade (cone/cylinder) + warm luminous frosted diffuser sphere (6–8 parts).
    • Chandelier / Pendant (\`anchor="ceiling"\`): Canopy disc near top, slender vertical downrod downwards, brass halo \`torus\` ring or multi-arm crossbar + 3–6 blown opal glass diffuser globes (7–11 parts).
    • Indoor Plant / Olive Tree: Hand-thrown ceramic vessel (cylinder) + sculpted rim torus + dark bark soil disc + gnarled main/branch stems (angled cylinders) + 3–5 layered botanical canopy spheres (8–10 parts).
-   • Mirror / Framed Wall Artwork (\`anchor="wall"\`): Deep beveled frame outer ring/bars + recessed archival mat + textured canvas/reflective pane center (6–8 parts).
+   • Mirror / Framed Wall Artwork (\`anchor="wall"\`): Build outer frame with 4 chamfered \`rounded-box\` bars + top \`torus\`/\`cylinder\` brass arch ring + recessed archival \`rounded-box\` mat + textured glass/canvas \`rounded-box\` panel (7–9 parts, chamfered frame).
    • Window Drapery (\`anchor="window"\`): Brass rod, spherical finials, wall brackets, translucent sheer centre + stacked vertical cylinder pleats left & right (10–14 parts).
    • Area Rug / Accent Decor: Multi-layer woven rug pile (\`rounded-box\` h=0.018) with 4 contrast perimeter border edge bands and tassel ends (6–8 parts); OR ceramic vessel stack / sculptural bowl (6–8 parts).
 `.trim();

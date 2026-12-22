@@ -24,6 +24,22 @@ const GOOGLE_FALLBACK_ORDER = [
   "gemini-flash-latest",
 ] as const;
 
+const unavailableUntil = new Map<string, number>();
+
+export function markAiModelUnavailable(modelId: string, cooldownMs = 20 * 60 * 1000): void {
+  unavailableUntil.set(modelId, Date.now() + cooldownMs);
+}
+
+function isModelAvailable(modelId: string): boolean {
+  const until = unavailableUntil.get(modelId);
+  if (!until) return true;
+  if (Date.now() >= until) {
+    unavailableUntil.delete(modelId);
+    return true;
+  }
+  return false;
+}
+
 export function resolveFallbackAiModel(
   failedProvider: AiProviderName,
   failedModelId: string,
@@ -31,7 +47,9 @@ export function resolveFallbackAiModel(
   if (failedProvider !== "google") return null;
   const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
   if (!apiKey) return null;
-  const nextId = GOOGLE_FALLBACK_ORDER.find((id) => id !== failedModelId);
+  const nextId = GOOGLE_FALLBACK_ORDER.find(
+    (id) => id !== failedModelId && isModelAvailable(id),
+  );
   if (!nextId) return null;
   const google = createGoogle({ apiKey });
   return { provider: "google", modelId: nextId, model: google(nextId) };
@@ -40,19 +58,20 @@ export function resolveFallbackAiModel(
 export function resolveAiModelChain(): ResolvedAiModel[] {
   const primary = resolveAiModel();
   if (!primary) return [];
-  const chain: ResolvedAiModel[] = [primary];
+  const all: ResolvedAiModel[] = [primary];
   if (primary.provider === "google") {
     const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
     if (apiKey) {
       const google = createGoogle({ apiKey });
       for (const fallbackId of GOOGLE_FALLBACK_ORDER) {
         if (fallbackId !== primary.modelId) {
-          chain.push({ provider: "google", modelId: fallbackId, model: google(fallbackId) });
+          all.push({ provider: "google", modelId: fallbackId, model: google(fallbackId) });
         }
       }
     }
   }
-  return chain;
+  const ready = all.filter((c) => isModelAvailable(c.modelId));
+  return ready.length > 0 ? ready : all;
 }
 
 function getNonEmptyEnv(name: string): string | null {

@@ -3864,8 +3864,8 @@ export function SceneObjectsLayer({
               scale={obj.transform.scale}
               onClick={(e) => {
                 e.stopPropagation();
-                // Ignore clicks that were actually camera orbit drags
-                if (e.delta > 6) return;
+                // Allow gentle finger travel on mobile touch taps while ignoring camera orbit drags
+                if (e.delta > 11) return;
                 onSelectObject?.(obj.id);
                 invalidate();
               }}
