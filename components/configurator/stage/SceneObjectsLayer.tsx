@@ -1489,6 +1489,13 @@ function AnimatedWindowCovering({
   const hwMat = resolvePartMaterialProps(obj, "hardware", cat, BRASS_HEX);
   const { w, h, d } = obj.dimsM;
 
+  const halfPanelW = w * 0.49;
+  const pleats = 5;
+  const drapeGeo = useMemo(
+    () => getWaveDrapeGeometry(halfPanelW, h - 0.07, pleats),
+    [halfPanelW, h],
+  );
+
   useEffect(() => {
     invalidate();
   }, [targetOpen, invalidate]);
@@ -1585,15 +1592,9 @@ function AnimatedWindowCovering({
   }
 
   // Curtains: top brass rod + finials + brackets + moving brass rings + S-wave extruded fabric panels
-  const halfPanelW = w * 0.49;
-  const pleats = 5;
   const ringCount = 5;
   const initScaleX = Math.max(0.24, 1 - targetOpen * 0.72);
   const initEdgeX = (w / 2) * (1 - initScaleX * 0.5);
-  const drapeGeo = useMemo(
-    () => getWaveDrapeGeometry(halfPanelW, h - 0.07, pleats),
-    [halfPanelW, h],
-  );
 
   const renderPleatPanel = () => (
     <group>
@@ -3720,7 +3721,7 @@ function RoomOpeningMesh({
   }
 
   // Window (layered exterior Abuja sky/terrace view behind reflective glass + chamfered mullions + brass latch + stone sill)
-  const exteriorTex = useMemo(() => getWindowExteriorTexture(lightingPreset), [lightingPreset]);
+  const exteriorTex = getWindowExteriorTexture(lightingPreset);
   return (
     <group position={pos} rotation={[0, rotY, 0]}>
       {/* Exterior daylight sky & architectural garden horizon */}

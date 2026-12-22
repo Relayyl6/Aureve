@@ -484,7 +484,8 @@ export function GalleryOfRoomsHero({
       return;
     }
     if (webglReady !== true || hudRevealed) return;
-    const id = window.setTimeout(() => setHudRevealed(true), 2300);
+    const isNarrow = typeof window !== "undefined" && window.innerWidth < 768;
+    const id = window.setTimeout(() => setHudRevealed(true), isNarrow ? 1150 : 2300);
     return () => window.clearTimeout(id);
   }, [isReduced, webglReady, view, hudRevealed]);
 
@@ -698,9 +699,11 @@ export function GalleryOfRoomsHero({
           }`}
         />
 
-        {/* Responsive 2-line Monospace Hint: Below top toggle row on mobile (< md), Bottom-right above Studio overview on desktop (>= md) */}
+        {/* Responsive 2-line Monospace Hint: Same horizontal row as ViewToggle on mobile (< md), Bottom-right on desktop (>= md) */}
         <p
-          className={`pointer-events-none absolute top-[116px] left-4 z-30 whitespace-pre-line font-mono text-[9.5px] leading-[1.55] tracking-[0.11em] uppercase sm:top-[118px] sm:text-[10.5px] md:top-auto md:right-7 md:bottom-[82px] md:left-auto md:text-right md:text-[11px] md:leading-[1.85] md:tracking-[0.12em] ${
+          className={`pointer-events-none absolute left-4 z-30 max-w-[calc(100vw-116px)] whitespace-pre-line font-mono text-[8.5px] leading-[1.45] tracking-[0.09em] uppercase sm:text-[9.5px] md:top-auto md:right-7 md:bottom-[82px] md:left-auto md:max-w-none md:text-right md:text-[11px] md:leading-[1.85] md:tracking-[0.12em] ${
+            isFocusedMode ? "top-[112px]" : "top-[74px]"
+          } ${
             nightMode ? "text-white/65" : "text-[#2A0C16]/68"
           } ${hudMotion}`}
         >

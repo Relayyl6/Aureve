@@ -1421,16 +1421,17 @@ export class CurvedGalleryController {
         this.transitionProgress = 1;
       }
     } else if (!this.isReduced) {
+      const isCompact = (opts.canvas.clientWidth || window.innerWidth || 1024) < 768;
       this.introActive = true;
       this.introElapsed = 0;
-      this.introDuration = 3.6;
-      // Full-ring wheel intro sweeping up from the bottom-left into final view
+      this.introDuration = isCompact ? 1.45 : 3.6;
+      // Smooth glide-in: lighter shorter sweep on mobile so touch devices stay silky at 60fps
       this.introEndS = 0;
-      this.introStartS = this.totalLen * 0.96;
+      this.introStartS = this.totalLen * (isCompact ? 0.16 : 0.96);
       this.walkCurrent = this.introStartS;
       this.walkTarget = this.introEndS;
-      this.introEyeLiftM = -0.82;
-      this.introLateralShiftM = -1.6;
+      this.introEyeLiftM = isCompact ? -0.34 : -0.82;
+      this.introLateralShiftM = isCompact ? -0.52 : -1.6;
     }
 
     this.resize();
@@ -1491,7 +1492,7 @@ export class CurvedGalleryController {
 
   public resize(): void {
     const isCompact = this.isTouch || (this.canvas.clientWidth || 1024) < 768;
-    const dpr = Math.min(window.devicePixelRatio || 1, isCompact ? 1.25 : 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, isCompact ? 1.0 : 2);
     const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -1973,12 +1974,13 @@ export class CurvedGalleryController {
       this.walkCurrent = this.introStartS + (this.introEndS - this.introStartS) * ease;
       this.walkTarget = this.introEndS;
       const rem = 1 - ease;
+      const isCompact = (this.canvas.clientWidth || 1024) < 768;
       // Sweep rising smoothly from bottom-left curve into calm eye-level corridor composition
-      this.introEyeLiftM = -0.82 * rem;
-      this.introLateralShiftM = -1.6 * rem;
-      this.yawCurrent = -26 * rem;
-      this.pitchCurrent = 6.5 * rem;
-      this.rollCurrent = -4.2 * Math.sin(Math.PI * t) * Math.pow(1 - t, 0.8);
+      this.introEyeLiftM = (isCompact ? -0.34 : -0.82) * rem;
+      this.introLateralShiftM = (isCompact ? -0.52 : -1.6) * rem;
+      this.yawCurrent = (isCompact ? -12 : -26) * rem;
+      this.pitchCurrent = (isCompact ? 3.2 : 6.5) * rem;
+      this.rollCurrent = (isCompact ? -1.8 : -4.2) * Math.sin(Math.PI * t) * Math.pow(1 - t, 0.8);
       if (t >= 1) {
         this.introActive = false;
         this.walkCurrent = this.introEndS;
@@ -2132,22 +2134,25 @@ export class CurvedGalleryController {
     gl.depthMask(false);
     gl.enable(gl.BLEND);
 
-    // Additive floor pools under each painting
+    // Additive floor pools under each painting (skip extra full-ring additive pass on mobile GPUs)
+    const isCompactGpu = this.isTouch || (this.canvas.clientWidth || 1024) < 768;
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-    gl.bindTexture(gl.TEXTURE_2D, this.poolTex);
-    for (const stop of this.stops) {
-      if (stop.item.kind !== "painting") continue;
-      const poolCenter: Vec3 = [
-        stop.pos[0] + stop.normal[0] * 0.72,
-        0.008,
-        stop.pos[2] + stop.normal[2] * 0.72,
-      ];
-      const verts = makeFloorQuadVertices(poolCenter, stop.tangent, stop.normal, stop.width * 1.3, 1.35);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
-      gl.uniform1f(uBright, 1);
-      gl.uniform1f(uOpac, this.nightMode ? 0.9 : 0.85);
-      gl.uniform1f(uFogStr, 0.25);
-      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    if (!isCompactGpu) {
+      gl.bindTexture(gl.TEXTURE_2D, this.poolTex);
+      for (const stop of this.stops) {
+        if (stop.item.kind !== "painting") continue;
+        const poolCenter: Vec3 = [
+          stop.pos[0] + stop.normal[0] * 0.72,
+          0.008,
+          stop.pos[2] + stop.normal[2] * 0.72,
+        ];
+        const verts = makeFloorQuadVertices(poolCenter, stop.tangent, stop.normal, stop.width * 1.3, 1.35);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts);
+        gl.uniform1f(uBright, 1);
+        gl.uniform1f(uOpac, this.nightMode ? 0.9 : 0.85);
+        gl.uniform1f(uFogStr, 0.25);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
     }
 
     // Additive museum arch spotlights behind every painting
