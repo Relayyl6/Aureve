@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { AppearanceToggle } from "@/components/layout/AppearanceToggle";
-import { countDesignItems, useActiveDesignState, useAppearanceMode } from "@/lib/design-session";
+import { useAppearanceMode, useMyDesignCount } from "@/lib/design-session";
 import { useMotionLevel } from "@/lib/motion/useMotionLevel";
 
 const loadCommandPalette = () =>
@@ -40,8 +40,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
     surface ?? (appearance === "burgundy" ? "dark" : "light");
   const isStudio = pathname.startsWith("/visualise");
   const { isReduced } = useMotionLevel();
-  const activeState = useActiveDesignState();
-  const itemCount = countDesignItems(activeState);
+  const itemCount = useMyDesignCount();
 
   const [hidden, setHidden] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -162,7 +161,6 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
               data-search-trigger="true"
               aria-expanded={paletteOpen}
               onPointerEnter={() => void loadCommandPalette()}
-              onFocus={() => void loadCommandPalette()}
               onClick={() => {
                 void loadCommandPalette();
                 setPaletteOpen((prev) => !prev);
@@ -210,7 +208,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
               className={`${pillBase} gap-1 whitespace-nowrap px-2 text-[11px] font-medium sm:gap-2 sm:px-3.5 sm:text-xs`}
             >
               <span>My design</span>
-              <span className="tabular-nums opacity-80">· {itemCount}</span>
+              {itemCount > 0 ? <span className="tabular-nums opacity-80">· {itemCount}</span> : null}
             </button>
 
             <button
@@ -250,20 +248,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
       ) : null}
 
       {paletteOpen ? (
-        <Suspense
-          fallback={
-            <div
-              role="dialog"
-              aria-label="Loading search"
-              className="fixed inset-x-3 top-20 z-[101] mx-auto max-w-[400px] overflow-hidden rounded-[22px] border border-[rgba(255,255,255,0.65)] bg-[rgba(255,255,255,0.92)] p-4 shadow-[0_24px_60px_rgba(32,14,19,0.18)] backdrop-blur-2xl sm:left-auto sm:right-6"
-            >
-              <div className="flex items-center gap-2.5 border-b border-black/10 pb-3 text-sm opacity-60">
-                <span className="h-3.5 w-3.5 animate-pulse rounded-full bg-current/30" />
-                <span>Opening search…</span>
-              </div>
-            </div>
-          }
-        >
+        <Suspense fallback={null}>
           <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         </Suspense>
       ) : null}

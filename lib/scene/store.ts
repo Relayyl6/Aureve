@@ -1,5 +1,6 @@
 import { createStore, useStore, type StoreApi } from "zustand";
 import { saveActiveDesignState } from "@/lib/design-session";
+import { computeBespokeTargetIds, saveActiveBespokeTargets } from "@/lib/scene/diff";
 import { LIVING_01_LIGHTING_PRESETS, type LightGroupId } from "@/lib/configurator/lighting";
 import {
   applyFloorPlanTemplate,
@@ -190,7 +191,7 @@ export function createSceneStore(options?: {
     buildSceneDocument("single-bedroom-parlour", "parlour", "oak-heritage");
   const shouldPersist = options?.persist ?? true;
 
-  return createStore<SceneStoreState>((set, get) => ({
+  const store = createStore<SceneStoreState>((set, get) => ({
     doc: bootDoc,
     baselineDoc: structuredClone(bootDoc),
     roomSnapshotsById: { [bootDoc.room.id]: structuredClone(bootDoc) },
@@ -889,6 +890,16 @@ export function createSceneStore(options?: {
     setNotice: (msg, kind = "info") => set({ lastNotice: msg, lastNoticeKind: kind }),
     clearNotice: () => set({ lastNotice: null }),
   }));
+
+  if (shouldPersist && typeof window !== "undefined") {
+    store.subscribe((state, prevState) => {
+      if (state.doc !== prevState.doc || state.baselineDoc !== prevState.baselineDoc) {
+        saveActiveBespokeTargets(computeBespokeTargetIds(state.doc, state.baselineDoc));
+      }
+    });
+  }
+
+  return store;
 }
 
 let singletonStore: StoreApi<SceneStoreState> | null = null;

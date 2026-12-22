@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useCallback,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -64,7 +71,25 @@ import {
   MATERIALS_BY_ID,
   getMaterialById,
 } from "@/lib/scene/catalog";
-import { ALL_HOUSE_TYPES } from "@/lib/scene/floorplan";
+import {
+  ALL_HOUSE_TYPES,
+} from "@/lib/scene/floorplan";
+import {
+  BESPOKE_EVENT,
+  computeBespokeTargetIds,
+  readStoredBespokeTargetIds,
+} from "@/lib/scene/diff";
+
+const EMPTY_STORED_BESPOKE: string[] = [];
+function subscribeStoredBespoke(cb: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("storage", cb);
+  window.addEventListener(BESPOKE_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(BESPOKE_EVENT, cb);
+  };
+}
 import {
   projectSceneDocumentToDesignState,
   type SceneDocument,
@@ -75,6 +100,7 @@ type DesignDrawerProps = {
   onClose: () => void;
   source?: "studio" | "header";
   sceneDoc?: SceneDocument;
+  baselineSceneDoc?: SceneDocument;
   onSelectObject?: (objectId: string) => void;
 };
 
@@ -412,6 +438,7 @@ export function DesignDrawer({
   onClose,
   source = "header",
   sceneDoc,
+  baselineSceneDoc,
   onSelectObject,
 }: DesignDrawerProps) {
   const router = useRouter();
@@ -425,6 +452,11 @@ export function DesignDrawer({
   const customArtUrl = useCustomArtUrl();
   const briefNotes = useDesignBriefNotes();
   const hasLiveCapturer = useHasLiveSnapshotCapturer();
+  const storedBespokeIds = useSyncExternalStore(
+    subscribeStoredBespoke,
+    readStoredBespokeTargetIds,
+    () => EMPTY_STORED_BESPOKE,
+  );
 
   const projectedFromSceneDoc = useMemo(
     () => (sceneDoc ? projectSceneDocumentToDesignState(sceneDoc) : null),
@@ -457,6 +489,7 @@ export function DesignDrawer({
   const [consultBusy, setConsultBusy] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState("");
   const [specExpanded, setSpecExpanded] = useState(false);
+  const [baselineExpanded, setBaselineExpanded] = useState(false);
   const [galleryExpanded, setGalleryExpanded] = useState(false);
   const [notesExpanded, setNotesExpanded] = useState(false);
   const roomBrief = useBespokeRoomBrief();
@@ -922,6 +955,27 @@ export function DesignDrawer({
       ),
     [groupedZones],
   );
+  const bespokeTargetSet = useMemo(() => {
+    const ids = sceneDoc && baselineSceneDoc
+      ? computeBespokeTargetIds(sceneDoc, baselineSceneDoc)
+      : storedBespokeIds;
+    return new Set(ids);
+  }, [baselineSceneDoc, sceneDoc, storedBespokeIds]);
+  const bespokeRows = useMemo(
+    () =>
+      flatSpecRows.filter(
+        (row) => bespokeTargetSet.has(row.id) || bespokeTargetSet.has(row.focusTargetId),
+      ),
+    [bespokeTargetSet, flatSpecRows],
+  );
+  const baselineRows = useMemo(
+    () =>
+      flatSpecRows.filter(
+        (row) => !bespokeTargetSet.has(row.id) && !bespokeTargetSet.has(row.focusTargetId),
+      ),
+    [bespokeTargetSet, flatSpecRows],
+  );
+  const customBriefCount = bespokeRows.length + snapshots.length + (customArtUrl ? 1 : 0);
 
   return (
     <div
@@ -978,7 +1032,7 @@ export function DesignDrawer({
           onWheel={(e) => e.stopPropagation()}
           className="no-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5"
         >
-          {totalChosenPieces === 0 ? (
+          {totalChosenPieces === 0 && snapshots.length === 0 && !customArtUrl ? (
             <div className="pt-20 text-center">
               <p className={`font-mono text-xs tracking-[0.18em] uppercase ${mutedText}`}>
                 YOUR DESIGN IS EMPTY
@@ -1186,84 +1240,166 @@ export function DesignDrawer({
                 ) : null}
               </section>
 
-              {/* Lanterns Bag-Style Line Items (3:4 framed thumbnail left, serif title + italic material + micro meta) */}
-              <section aria-label="Selected finishes and pieces" className="space-y-1">
+              {/* Lanterns Bag-Style Line Items — Foreground ONLY what the user actually edited/added/customized */}
+              <section aria-label="Your curated picks" className="space-y-1">
                 <div className={`flex items-center justify-between border-b pb-2 ${hairline}`}>
                   <span className={`font-mono text-[10px] tracking-[0.16em] uppercase ${accentLabel}`}>
-                    SELECTED ELEMENTS ({totalChosenPieces})
+                    YOUR CUSTOM PICKS ({bespokeRows.length})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setSpecExpanded((prev) => !prev)}
-                    className={`cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase ${mutedText} hover:underline`}
-                  >
-                    {specExpanded ? "Collapse −" : "Show all +"}
-                  </button>
+                  {bespokeRows.length > 6 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSpecExpanded((prev) => !prev)}
+                      className={`cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase ${mutedText} hover:underline`}
+                    >
+                      {specExpanded ? "Collapse −" : "Show all +"}
+                    </button>
+                  ) : null}
                 </div>
 
-                <ul className={`divide-y ${hairline}`}>
-                  {(specExpanded ? flatSpecRows : flatSpecRows.slice(0, 6)).map((row, rIdx) => {
-                    const thumbSnap = snapshots[rIdx % Math.max(1, snapshots.length)];
-                    return (
-                      <li key={row.id} className="py-3.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSpecRowClick(row)}
-                          className="group flex w-full cursor-pointer items-center gap-3.5 text-left"
-                        >
-                          {/* 60x80 (3:4) Lanterns Bag Mat Thumbnail */}
-                          <div className={`relative h-[78px] w-[58px] shrink-0 overflow-hidden border p-1 ${matBorder}`}>
-                            {row.swatchHex ? (
-                              <div
-                                className="flex h-full w-full items-end justify-end p-1.5"
-                                style={{ backgroundColor: row.swatchHex }}
-                              >
-                                {thumbSnap ? (
+                {bespokeRows.length === 0 ? (
+                  <p className={`py-3 text-xs leading-relaxed ${mutedText}`}>
+                    No bespoke edits yet — tap any piece in 3D, add from Search / + Add, or snap room angles to build your personal studio brief.
+                  </p>
+                ) : (
+                  <ul className={`divide-y ${hairline}`}>
+                    {(specExpanded ? bespokeRows : bespokeRows.slice(0, 6)).map((row, rIdx) => {
+                      const thumbSnap = snapshots[rIdx % Math.max(1, snapshots.length)];
+                      return (
+                        <li key={row.id} className="py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSpecRowClick(row)}
+                            className="group flex w-full cursor-pointer items-center gap-3.5 text-left"
+                          >
+                            <div className={`relative h-[78px] w-[58px] shrink-0 overflow-hidden border p-1 ${matBorder}`}>
+                              {row.swatchHex ? (
+                                <div
+                                  className="flex h-full w-full items-end justify-end p-1.5"
+                                  style={{ backgroundColor: row.swatchHex }}
+                                >
+                                  {thumbSnap ? (
+                                    <img
+                                      src={thumbSnap.dataUrl}
+                                      alt=""
+                                      className="h-full w-full object-cover opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                                    />
+                                  ) : null}
+                                </div>
+                              ) : thumbSnap ? (
+                                <img
+                                  src={thumbSnap.dataUrl}
+                                  alt=""
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div
+                                  className="h-full w-full"
+                                  style={{ backgroundColor: activeTheme.washHex }}
+                                />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p className={`font-display truncate text-[15px] font-medium leading-snug ${headingText}`}>
+                                {row.title}
+                              </p>
+                              <p className={`truncate font-display italic text-[13px] ${mutedText}`}>
+                                {row.materialSummary}
+                                {row.finishName ? ` · ${row.finishName}` : ""}
+                              </p>
+                              <p className={`pt-0.5 font-mono text-[10px] tracking-[0.12em] uppercase ${accentLabel}`}>
+                                {row.zoneLabel} · CUSTOMISED
+                              </p>
+                            </div>
+
+                            <ChevronRight
+                              size={15}
+                              aria-hidden="true"
+                              className={`shrink-0 transition-transform group-hover:translate-x-0.5 ${mutedText}`}
+                            />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              {/* Collapsible Starter Room Baseline Specification (never floods drawer on arrival) */}
+              {baselineRows.length > 0 ? (
+                <section aria-label="Baseline room specification" className={`border-t pt-1 ${hairline}`}>
+                  <button
+                    type="button"
+                    aria-expanded={baselineExpanded}
+                    onClick={() => setBaselineExpanded((prev) => !prev)}
+                    className="flex min-h-[42px] w-full cursor-pointer items-center justify-between py-2 text-left"
+                  >
+                    <span className={`font-mono text-[10px] tracking-[0.14em] uppercase ${mutedText}`}>
+                      Starter room specification ({baselineRows.length})
+                    </span>
+                    <span
+                      className={`font-mono text-base transition-transform duration-200 ${
+                        baselineExpanded ? "rotate-45" : ""
+                      }`}
+                      aria-hidden="true"
+                    >
+                      +
+                    </span>
+                  </button>
+
+                  {baselineExpanded ? (
+                    <ul className={`divide-y border-t ${hairline}`}>
+                      {baselineRows.map((row, rIdx) => {
+                        const thumbSnap = snapshots[rIdx % Math.max(1, snapshots.length)];
+                        return (
+                          <li key={row.id} className="py-3">
+                            <button
+                              type="button"
+                              onClick={() => handleSpecRowClick(row)}
+                              className="group flex w-full cursor-pointer items-center gap-3 text-left"
+                            >
+                              <div className={`relative h-[58px] w-[44px] shrink-0 overflow-hidden border p-0.5 ${matBorder}`}>
+                                {row.swatchHex ? (
+                                  <div
+                                    className="h-full w-full"
+                                    style={{ backgroundColor: row.swatchHex }}
+                                  />
+                                ) : thumbSnap ? (
                                   <img
                                     src={thumbSnap.dataUrl}
                                     alt=""
-                                    className="h-full w-full object-cover opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                                    className="h-full w-full object-cover"
                                   />
-                                ) : null}
+                                ) : (
+                                  <div
+                                    className="h-full w-full"
+                                    style={{ backgroundColor: activeTheme.washHex }}
+                                  />
+                                )}
                               </div>
-                            ) : thumbSnap ? (
-                              <img
-                                src={thumbSnap.dataUrl}
-                                alt=""
-                                className="h-full w-full object-cover"
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <p className={`font-display truncate text-[14px] font-medium leading-snug ${headingText}`}>
+                                  {row.title}
+                                </p>
+                                <p className={`truncate font-display italic text-[12px] ${mutedText}`}>
+                                  {row.materialSummary}
+                                  {row.finishName ? ` · ${row.finishName}` : ""}
+                                </p>
+                              </div>
+                              <ChevronRight
+                                size={14}
+                                aria-hidden="true"
+                                className={`shrink-0 transition-transform group-hover:translate-x-0.5 ${mutedText}`}
                               />
-                            ) : (
-                              <div
-                                className="h-full w-full"
-                                style={{ backgroundColor: activeTheme.washHex }}
-                              />
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className={`font-display truncate text-[15px] font-medium leading-snug ${headingText}`}>
-                              {row.title}
-                            </p>
-                            <p className={`truncate font-display italic text-[13px] ${mutedText}`}>
-                              {row.materialSummary}
-                              {row.finishName ? ` · ${row.finishName}` : ""}
-                            </p>
-                            <p className={`pt-0.5 font-mono text-[10px] tracking-[0.12em] uppercase ${accentLabel}`}>
-                              {row.zoneLabel} · {state.mode.toUpperCase()}
-                            </p>
-                          </div>
-
-                          <ChevronRight
-                            size={15}
-                            aria-hidden="true"
-                            className={`shrink-0 transition-transform group-hover:translate-x-0.5 ${mutedText}`}
-                          />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </section>
+              ) : null}
 
               {/* Minimal Accordion Row: Preferences & Studio Notes */}
               <section aria-label="Preferences and notes" className={`border-y ${hairline}`}>
@@ -1368,9 +1504,10 @@ export function DesignDrawer({
           ) : null}
 
           <div className="flex items-center justify-between font-mono text-[11px] tracking-[0.08em] uppercase">
-            <span className={mutedText}>Configured space</span>
+            <span className={mutedText}>Bespoke brief</span>
             <span className={`tabular-nums ${headingText}`}>
-              {totalChosenPieces} choices · {snapshots.length} views
+              {customBriefCount} {customBriefCount === 1 ? "pick" : "picks"} · {snapshots.length}{" "}
+              {snapshots.length === 1 ? "view" : "views"}
             </span>
           </div>
 

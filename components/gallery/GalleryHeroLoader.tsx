@@ -13,6 +13,7 @@ const DynamicGalleryOfRoomsHero = dynamic(
     ssr: false,
     loading: () => (
       <section
+        id="gallery"
         aria-label="Gallery of theme rooms"
         className="h-[100svh] min-h-[600px] w-full bg-[#EAE3D8]"
       />

@@ -319,13 +319,13 @@ export function Footer() {
               ))}
             </nav>
 
-            <Link
+            <a
               href="/#gallery"
               aria-label="Return to 3D Gallery"
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#2A0C16]/16 bg-white/70 px-3.5 py-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#2A0C16] shadow-xs backdrop-blur-md transition-colors hover:bg-[#4A0E1E] hover:text-[#FAF9F6] [[data-appearance=burgundy]_&]:border-[#E8C98F]/35 [[data-appearance=burgundy]_&]:bg-[#2A0C16]/75 [[data-appearance=burgundy]_&]:text-[#E8C98F] [[data-appearance=burgundy]_&]:hover:bg-[#E8C98F] [[data-appearance=burgundy]_&]:hover:text-[#16050B]"
             >
               ↑ 3D Gallery
-            </Link>
+            </a>
           </div>
 
           <div

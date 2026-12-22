@@ -89,6 +89,7 @@ const SNAPSHOTS_KEY = "aureve:room-snapshots";
 const NOTES_KEY = "aureve:design-notes";
 const PREFERENCES_KEY = "aureve:customer-preferences";
 const ROOM_BRIEF_KEY = "aureve:room-brief";
+const BESPOKE_COUNT_KEY = "aureve:bespoke-count";
 const SESSION_EVENT = "aureve:design-session-change";
 export const STUDIO_FOCUS_EVENT = "aureve:studio-focus";
 
@@ -774,4 +775,34 @@ export function useCaptureProgress(): CaptureProgress {
 
 export function useHasLiveSnapshotCapturer(): boolean {
   return useSyncExternalStore(subscribe, hasLiveSnapshotCapturer, () => false);
+}
+
+export function setBespokeEditCount(count: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (count <= 0) window.localStorage.removeItem(BESPOKE_COUNT_KEY);
+    else window.localStorage.setItem(BESPOKE_COUNT_KEY, String(count));
+    emitChange();
+  } catch {
+    // Storage blocked
+  }
+}
+
+function getHeaderBadgeCountSnapshot(): number {
+  if (typeof window === "undefined") return 0;
+  let edits = 0;
+  try {
+    edits = Number(window.localStorage.getItem(BESPOKE_COUNT_KEY) || "0") || 0;
+  } catch {
+    edits = 0;
+  }
+  return (
+    edits +
+    (vaultModuleCache ? vaultModuleCache.getCachedVaultSnapshots().length : getRoomSnapshotsSnapshot().length) +
+    (getCustomArtSnapshot() ? 1 : 0)
+  );
+}
+
+export function useMyDesignCount(): number {
+  return useSyncExternalStore(subscribeFullSnapshots, getHeaderBadgeCountSnapshot, () => 0);
 }

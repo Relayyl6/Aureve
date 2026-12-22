@@ -25,12 +25,18 @@ function getCalmModeSnapshot(): boolean {
   }
 }
 
+type LenisLike = {
+  raf: (t: number) => void;
+  destroy: () => void;
+  scrollTo: (target: number, opts?: { immediate?: boolean }) => void;
+};
+let activeLenis: LenisLike | null = null;
+
 function MarketingLenis({ active }: { active: boolean }) {
   useEffect(() => {
     if (!active) return;
     let disposed = false;
     let rafId = 0;
-    let lenisInstance: { raf: (t: number) => void; destroy: () => void } | null = null;
 
     void import("lenis").then(({ default: Lenis }) => {
       if (disposed) return;
@@ -41,8 +47,8 @@ function MarketingLenis({ active }: { active: boolean }) {
         smoothWheel: true,
         syncTouch: false,
         respectReducedMotion: true,
-      });
-      lenisInstance = lenis;
+      }) as LenisLike;
+      activeLenis = lenis;
       const raf = (time: number) => {
         lenis.raf(time);
         rafId = requestAnimationFrame(raf);
@@ -53,7 +59,8 @@ function MarketingLenis({ active }: { active: boolean }) {
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
-      lenisInstance?.destroy();
+      activeLenis?.destroy();
+      activeLenis = null;
     };
   }, [active]);
 
@@ -74,6 +81,22 @@ export function Providers({ children }: { children: ReactNode }) {
     root.dataset.appearance = appearance;
     root.dataset.surface = appearance === "burgundy" ? "dark" : "light";
   }, [appearance]);
+
+  useEffect(() => {
+    if (pathname !== "/") return;
+    if (window.location.hash === "#gallery") {
+      activeLenis?.scrollTo(0, { immediate: true });
+      window.scrollTo(0, 0);
+    }
+    const onClick = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest('a[href="/#gallery"]')) return;
+      e.preventDefault();
+      activeLenis?.scrollTo(0, { immediate: calmMode });
+      window.scrollTo({ top: 0, behavior: calmMode ? "auto" : "smooth" });
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [calmMode, pathname]);
 
   const setCalmMode = (value: boolean) => {
     try {

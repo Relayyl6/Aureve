@@ -255,6 +255,10 @@ export function GalleryOfRoomsHero({
       });
 
     const syncHashFocus = () => {
+      if (window.location.hash === "#gallery") {
+        window.scrollTo({ top: 0, behavior: isReduced ? "auto" : "smooth" });
+        return;
+      }
       const match = window.location.hash.match(/^#focus=(.+)$/);
       if (match && match[1]) {
         const slug = decodeURIComponent(match[1]);
@@ -265,6 +269,9 @@ export function GalleryOfRoomsHero({
         ctrl?.unfocus();
       }
     };
+    if (window.location.hash === "#gallery") {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
     window.addEventListener("popstate", syncHashFocus);
     window.addEventListener("hashchange", syncHashFocus);
 
@@ -470,6 +477,7 @@ export function GalleryOfRoomsHero({
 
   return (
     <section
+      id="gallery"
       ref={sectionRef}
       aria-label="Gallery of theme rooms"
       className={`relative h-[100svh] min-h-[600px] w-full overflow-hidden transition-colors duration-300 ${

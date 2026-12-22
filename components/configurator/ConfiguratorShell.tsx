@@ -1415,6 +1415,7 @@ export function ConfiguratorShell({
           open={activePanel === "drawer"}
           source="studio"
           sceneDoc={activeSceneDoc}
+          baselineSceneDoc={baselineDoc}
           onSelectObject={handleSelectObject}
           onClose={() => setActivePanel((prev) => (prev === "drawer" ? null : prev))}
         />
