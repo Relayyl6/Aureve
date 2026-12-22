@@ -684,7 +684,9 @@ export function AiAssistantPanel({
             }`}
           >
             <p className="leading-snug">
-              Could not reach the assistant right now. Check your connection and try again.
+              {/api key/i.test(error.message ?? "")
+                ? "The AI API key configured on this deployment is invalid. Update GOOGLE_GENERATIVE_AI_API_KEY in Vercel Environment Variables and redeploy."
+                : "Could not reach the assistant right now. Check your connection and try again."}
             </p>
             <button
               type="button"

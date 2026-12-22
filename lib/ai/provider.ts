@@ -45,7 +45,7 @@ export function resolveFallbackAiModel(
   failedModelId: string,
 ): ResolvedAiModel | null {
   if (failedProvider !== "google") return null;
-  const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
+  const apiKey = getGoogleApiKey();
   if (!apiKey) return null;
   const nextId = GOOGLE_FALLBACK_ORDER.find(
     (id) => id !== failedModelId && isModelAvailable(id),
@@ -60,7 +60,7 @@ export function resolveAiModelChain(): ResolvedAiModel[] {
   if (!primary) return [];
   const all: ResolvedAiModel[] = [primary];
   if (primary.provider === "google") {
-    const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
+    const apiKey = getGoogleApiKey();
     if (apiKey) {
       const google = createGoogle({ apiKey });
       for (const fallbackId of GOOGLE_FALLBACK_ORDER) {
@@ -75,8 +75,12 @@ export function resolveAiModelChain(): ResolvedAiModel[] {
 }
 
 function getNonEmptyEnv(name: string): string | null {
-  const value = process.env[name]?.trim();
+  const value = process.env[name]?.trim().replace(/^["']|["']$/g, "").trim();
   return value && value.length > 0 ? value : null;
+}
+
+function getGoogleApiKey(): string | null {
+  return getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY") ?? getNonEmptyEnv("GEMINI_API_KEY");
 }
 
 function parseProviderName(raw: string | null): AiProviderName | null {
@@ -95,7 +99,7 @@ function buildModelForProvider(
   const modelId = modelOverride || DEFAULT_MODELS[provider];
 
   if (provider === "google") {
-    const apiKey = getNonEmptyEnv("GOOGLE_GENERATIVE_AI_API_KEY");
+    const apiKey = getGoogleApiKey();
     if (!apiKey) return null;
     const google = createGoogle({ apiKey });
     return { provider, modelId, model: google(modelId) };

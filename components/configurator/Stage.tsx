@@ -1609,14 +1609,14 @@ export function Stage({
                 compareDownXRef.current = null;
                 setIsSplitting(false);
               }}
-              className={`glass-surface-stage glass-surface-interactive pointer-events-auto absolute top-1/2 flex min-h-[40px] -translate-y-1/2 cursor-ew-resize touch-none select-none items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-[10.5px] font-medium tracking-[0.12em] uppercase shadow-md transition-colors ${
+              className={`glass-surface-stage glass-surface-interactive pointer-events-auto absolute top-1/2 flex min-h-[38px] -translate-y-1/2 cursor-ew-resize touch-none select-none items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[11px] font-medium shadow-md transition-colors ${
                 compareSplit <= 0.005 ? "left-0" : "left-1/2 -translate-x-1/2"
               } ${isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"}`}
               title="Tap or drag right to compare Before / After"
             >
-              <GripVertical size={12} aria-hidden="true" className="opacity-75" />
-              <span>{compareSplit <= 0.005 ? "Before" : "Before / After"}</span>
-              {compareSplit <= 0.005 ? <span aria-hidden="true">›</span> : null}
+              {compareSplit > 0.005 ? <span aria-hidden="true">‹</span> : null}
+              <GripVertical size={13} aria-hidden="true" className="opacity-80" />
+              <span aria-hidden="true">›</span>
             </div>
           </div>
         </div>
