@@ -47,7 +47,23 @@ export const SceneSummaryObjectSchema = z.object({
   catalogId: z.string().min(1).max(80),
   anchor: z.enum(["floor", "wall", "ceiling", "tabletop", "window"]).optional(),
   position: AiVec3Schema.optional(),
+  dimsM: z
+    .object({
+      w: z.number().positive(),
+      d: z.number().positive(),
+      h: z.number().positive(),
+    })
+    .optional(),
+  rotationDeg: z.number().optional(),
   partIds: z.array(z.string().min(1).max(48)).max(12).optional(),
+});
+
+export const SceneSummaryOpeningSchema = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.string().min(1).max(32),
+  wall: z.string().min(1).max(16),
+  offsetM: z.number(),
+  widthM: z.number().positive(),
 });
 
 export const SceneSummarySchema = z.object({
@@ -65,6 +81,7 @@ export const SceneSummarySchema = z.object({
       heightM: z.number().min(2).max(6),
     })
     .optional(),
+  openings: z.array(SceneSummaryOpeningSchema).max(16).optional(),
   selectedObjectId: z.string().max(80).nullable().optional(),
   objects: z.array(SceneSummaryObjectSchema).max(80),
 });
@@ -116,8 +133,14 @@ export type NamedPlacement = z.infer<typeof NamedPlacementSchema>;
 export const AddObjectInputSchema = z.object({
   catalogId: z.string().min(1).max(80).describe("Exact catalog id from search_catalog"),
   label: z.string().max(100).optional().describe("Optional human-friendly label"),
-  placement: NamedPlacementSchema.optional().describe("Optional named location in the room"),
-  position: AiVec3Schema.optional().describe("Optional explicit [x, y, z] metres"),
+  placement: NamedPlacementSchema.optional().describe("Optional named location in the room (never reuse the same placement for multiple objects in one turn — use explicit position instead)"),
+  position: AiVec3Schema.optional().describe("Explicit [x, y, z] metres (preferred for multi-piece vignettes so items never overlap)"),
+  rotationDeg: z
+    .number()
+    .min(-360)
+    .max(360)
+    .optional()
+    .describe("Yaw angle in degrees (0 faces +Z south, 90 faces +X east, -90 faces -X west, 180 faces -Z north). Angle chairs/sofas to face into the room."),
   color: hexColor.optional().describe("Optional hex colour tint for the primary part"),
   materialIdOrFamily: z.string().max(64).optional().describe("Optional material id or family like 'velvet', 'boucle', 'oak', 'marble'"),
 });
@@ -242,6 +265,12 @@ export const BuildCustomObjectInputSchema = z.object({
   }),
   placement: NamedPlacementSchema.optional(),
   position: AiVec3Schema.optional(),
+  rotationDeg: z
+    .number()
+    .min(-360)
+    .max(360)
+    .optional()
+    .describe("Yaw angle in degrees (0 faces +Z south, 90 faces +X east, -90 faces -X west, 180 faces -Z north)"),
   parts: z
     .array(AiParametricPartSchema)
     .min(1)

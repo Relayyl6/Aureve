@@ -142,6 +142,10 @@ export function buildSceneSummary(
     .slice(0, 80)
     .map((o) => {
       const cat = CATALOG_BY_ID.get(o.catalogId);
+      const effW = Math.round(o.dimsM.w * o.transform.scale[0] * 100) / 100;
+      const effD = Math.round(o.dimsM.d * o.transform.scale[2] * 100) / 100;
+      const effH = Math.round(o.dimsM.h * o.transform.scale[1] * 100) / 100;
+      const rotDeg = Math.round((((o.transform.rotationY * 180) / Math.PI) % 360 + 540) % 360 - 180);
       return {
         id: o.id,
         label: o.label,
@@ -153,9 +157,19 @@ export function buildSceneSummary(
           Math.round(o.transform.position[1] * 100) / 100,
           Math.round(o.transform.position[2] * 100) / 100,
         ] as [number, number, number],
+        dimsM: { w: effW, d: effD, h: effH },
+        rotationDeg: rotDeg,
         partIds: cat ? cat.parts.map((p) => p.id) : Object.keys(o.parts),
       };
     });
+
+  const openings = doc.room.openings.slice(0, 16).map((op) => ({
+    id: op.id,
+    kind: op.kind,
+    wall: op.wall,
+    offsetM: Math.round(op.offsetM * 100) / 100,
+    widthM: Math.round(op.widthM * 100) / 100,
+  }));
 
   return {
     roomId: doc.room.id,
@@ -166,9 +180,45 @@ export function buildSceneSummary(
     mode: doc.mode,
     lightingPreset: doc.lighting.preset,
     roomDimsM: { ...doc.room.dimsM },
+    openings,
     selectedObjectId,
     objects,
   };
+}
+
+function resolvePlacementRotationY(
+  placement: NamedPlacement,
+  doc: SceneDocument,
+): number | undefined {
+  let effectivePlacement = placement;
+  if (placement === "window_wall") {
+    const win = doc.room.openings.find((o) => o.kind === "window");
+    if (win?.wall === "north") effectivePlacement = "north_wall";
+    else if (win?.wall === "south") effectivePlacement = "south_wall";
+    else if (win?.wall === "west") effectivePlacement = "west_wall";
+    else effectivePlacement = "east_wall";
+  }
+
+  switch (effectivePlacement) {
+    case "north_wall":
+      return 0;
+    case "south_wall":
+      return Math.PI;
+    case "west_wall":
+      return Math.PI / 2;
+    case "east_wall":
+      return -Math.PI / 2;
+    case "back_left_corner":
+      return Math.PI / 4;
+    case "back_right_corner":
+      return -Math.PI / 4;
+    case "front_left_corner":
+      return (3 * Math.PI) / 4;
+    case "front_right_corner":
+      return -(3 * Math.PI) / 4;
+    default:
+      return undefined;
+  }
 }
 
 export function resolveNamedPlacement(
@@ -288,6 +338,12 @@ export function mapAiToolCallToAction(
         : parsed.data.placement
           ? resolveNamedPlacement(parsed.data.placement, doc, resolvedAnchor, resolvedDims)
           : undefined;
+      const rotationY =
+        parsed.data.rotationDeg !== undefined
+          ? (parsed.data.rotationDeg * Math.PI) / 180
+          : parsed.data.placement
+            ? resolvePlacementRotationY(parsed.data.placement, doc)
+            : undefined;
 
       const commands: SceneCommand[] = [
         {
@@ -296,6 +352,7 @@ export function mapAiToolCallToAction(
           objectId: newObjId,
           label: parsed.data.label || resolvedName,
           position: pos,
+          rotationY,
           parametricSpec: vault?.parametricSpec as VaultParametricSpec | undefined,
         },
       ];
@@ -736,6 +793,12 @@ export function mapAiToolCallToAction(
         : d.placement
           ? resolveNamedPlacement(d.placement, doc, d.anchor, d.dimsM)
           : undefined;
+      const rotationY =
+        d.rotationDeg !== undefined
+          ? (d.rotationDeg * Math.PI) / 180
+          : d.placement
+            ? resolvePlacementRotationY(d.placement, doc)
+            : undefined;
       const newObjId = `ai_custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
       return {
@@ -749,6 +812,7 @@ export function mapAiToolCallToAction(
             objectId: newObjId,
             label: d.label,
             position: pos,
+            rotationY,
             parametricSpec: spec,
           },
         ],

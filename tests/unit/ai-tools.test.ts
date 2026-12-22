@@ -8,6 +8,7 @@ import {
   searchCatalogForAi,
 } from "@/lib/ai/tool-mapper";
 import { SCENE_CATALOG } from "@/lib/scene/catalog";
+import { executeCommand } from "@/lib/scene/commands";
 import { buildSceneDocument } from "@/lib/scene/presets";
 
 const baseDoc = buildSceneDocument("single-bedroom-parlour", "living", "sports");
@@ -397,5 +398,74 @@ describe("POST /api/ai/design route handler", () => {
     });
     const res = await POST(req);
     expect(res.status).toBe(400);
+  });
+});
+
+describe("AI workspace spatial awareness & collision-free composition", () => {
+  it("exposes object dimsM, rotationDeg, and room openings in buildSceneSummary", () => {
+    const summary = buildSceneSummary(baseDoc, sofaObject.id);
+    expect(summary.openings && summary.openings.length).toBeGreaterThan(0);
+    const sofaSummary = summary.objects.find((o) => o.id === sofaObject.id);
+    expect(sofaSummary?.dimsM?.w).toBeGreaterThan(0);
+    expect(sofaSummary?.dimsM?.d).toBeGreaterThan(0);
+    expect(typeof sofaSummary?.rotationDeg).toBe("number");
+  });
+
+  it("maps explicit rotationDeg and inward corner yaw on add_object", () => {
+    const chair = SCENE_CATALOG.find((c) => c.category === "chair")!;
+    const explicit = mapAiToolCallToAction(
+      "add_object",
+      { catalogId: chair.id, position: [1.5, 0, -1.1], rotationDeg: -45 },
+      baseDoc,
+    );
+    expect(explicit.ok).toBe(true);
+    if (explicit.ok) {
+      const cmd = explicit.commands[0];
+      expect(cmd?.type).toBe("add_object");
+      if (cmd?.type === "add_object") {
+        expect(cmd.rotationY).toBeCloseTo(-Math.PI / 4, 4);
+      }
+    }
+
+    const corner = mapAiToolCallToAction(
+      "add_object",
+      { catalogId: chair.id, placement: "back_right_corner" },
+      baseDoc,
+    );
+    expect(corner.ok).toBe(true);
+    if (corner.ok && corner.commands[0]?.type === "add_object") {
+      expect(corner.commands[0].rotationY).toBeCloseTo(-Math.PI / 4, 4);
+    }
+  });
+
+  it("separates floor items added to the exact same position so they never intersect", () => {
+    const lamp = SCENE_CATALOG.find((c) => c.id === "floor_lamp_alabaster_column") ??
+      SCENE_CATALOG.find((c) => c.category === "floor-lamp")!;
+    const pouf = SCENE_CATALOG.find((c) => c.category === "footrest")!;
+    const targetPos: [number, number, number] = [2.1, 0, 0.2];
+
+    const r1 = executeCommand(baseDoc, {
+      type: "add_object",
+      catalogId: lamp.id,
+      objectId: "test_lamp_1",
+      position: targetPos,
+    });
+    expect(r1.ok).toBe(true);
+
+    const r2 = executeCommand(r1.nextDoc, {
+      type: "add_object",
+      catalogId: pouf.id,
+      objectId: "test_pouf_1",
+      position: targetPos,
+    });
+    expect(r2.ok).toBe(true);
+
+    const placedLamp = r2.nextDoc.objects["test_lamp_1"]!;
+    const placedPouf = r2.nextDoc.objects["test_pouf_1"]!;
+    const dist = Math.hypot(
+      placedLamp.transform.position[0] - placedPouf.transform.position[0],
+      placedLamp.transform.position[2] - placedPouf.transform.position[2],
+    );
+    expect(dist).toBeGreaterThanOrEqual(0.45);
   });
 });

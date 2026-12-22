@@ -109,15 +109,28 @@ function buildSystemPrompt(
           .map(
             (o) =>
               `- id="${o.id}" | "${o.label}" | category=${o.category} | catalogId=${o.catalogId}` +
+              (o.anchor ? ` | anchor=${o.anchor}` : "") +
               (o.position ? ` | pos=[${o.position.join(",")}]` : "") +
+              (o.dimsM ? ` | dims=[${o.dimsM.w}×${o.dimsM.d}×${o.dimsM.h}m]` : "") +
+              (o.rotationDeg !== undefined ? ` | rot=${o.rotationDeg}°` : "") +
               (o.partIds && o.partIds.length > 0 ? ` | parts=[${o.partIds.join(",")}]` : ""),
           )
           .join("\n")
       : "(Empty studio canvas — no pieces placed yet)";
 
   const dimsText = scene.roomDimsM
-    ? `${scene.roomDimsM.widthM.toFixed(2)}m × ${scene.roomDimsM.depthM.toFixed(2)}m × ${scene.roomDimsM.heightM.toFixed(2)}m ceiling`
+    ? `${scene.roomDimsM.widthM.toFixed(2)}m × ${scene.roomDimsM.depthM.toFixed(2)}m × ${scene.roomDimsM.heightM.toFixed(2)}m ceiling (floor bounds X∈[${(-scene.roomDimsM.widthM / 2).toFixed(2)}, ${(scene.roomDimsM.widthM / 2).toFixed(2)}], Z∈[${(-scene.roomDimsM.depthM / 2).toFixed(2)}, ${(scene.roomDimsM.depthM / 2).toFixed(2)}])`
     : "standard proportions";
+
+  const openingsLines =
+    scene.openings && scene.openings.length > 0
+      ? scene.openings
+          .map(
+            (op) =>
+              `- ${op.kind} on ${op.wall} wall (offset=${op.offsetM}m, width=${op.widthM}m)`,
+          )
+          .join("\n")
+      : "- Standard window & entry openings";
 
   const swapObj = swapTargetObjectId
     ? scene.objects.find((o) => o.id === swapTargetObjectId) ?? null
@@ -143,13 +156,21 @@ function buildSystemPrompt(
     "When adding or replacing furniture, call `search_catalog` first when an Auréve core or 130-piece Archive Vault item is a natural fit; whenever the visitor attaches a specific photo or describes a unique/distinctive silhouette that needs faithful bespoke geometry, use `build_custom_object` with high-precision multi-part chamfered parts (no coarse toy blocks!). Always honour every part guideline below:",
     "When matching a reference room photo or explicit room dimensions, call `set_room_dimensions` with exact metres (widthM, depthM, heightM) plus matching surface finishes and lighting.",
     "When the user refers to 'this', 'it', or 'the selected piece', use the selectedObjectId shown below if present.",
-    "For multi-part design requests, combine multiple room tool calls cleanly in one response so the client can preview and Keep or Undo them together.",
+    "For multi-part design requests (such as a reading corner, dining vignette, or lounge grouping), combine multiple room tool calls cleanly in one response AND give each piece distinct non-overlapping coordinates or placements (e.g. reading chair angled into the room near the window/corner, floor lamp tucked ~0.65m beside/behind the chair, ottoman ~0.75m in front of the chair — NEVER stack pieces on the exact same placement spot).",
     "After applying tools, summarise briefly in 1–3 calm sentences what changed and note any assumed dimensions clearly.",
     "",
     "OPERABLE SPATIAL & ROOM COMMAND GUIDE:",
-    "- Room coordinates: origin [0,0,0] is floor center. -X is west wall, +X is east/window wall, -Z is north/media wall, +Z is south/entry wall, Y is vertical height (floor at y=0).",
+    "- Room coordinates: origin [0,0,0] is floor center. -X is west wall, +X is east wall, -Z is north/media wall, +Z is south/entry wall, Y is vertical height (floor at y=0). Yaw `rotationDeg`: 0° faces +Z (south), 90° faces +X (east), -90° faces -X (west), 180° faces -Z (north).",
     "- Use `move_object` (named placement, explicit [x,y,z], or relative delta), `rotate_object` (angleDeg or deltaDeg), `resize_object` (scalePercent or exact widthM/depthM/heightM), `set_part_color`, `set_part_material`, and `set_surface_material` on ANY room item — including custom AI-built or Vault pieces!",
     "- Use `toggle_moving_part` with partKind='drawer'|'door'|'curtain'|'light'|'fan' (or fractional value 0..1 for curtains/blinds), `set_lighting` ('daylight'|'golden'|'evening'|'night'), `set_viewpoint` ('entry'|'seating'|'window'|'media'|'corner'), and `apply_theme` seamlessly whenever requested.",
+    "",
+    "WORKSPACE-AWARE SPATIAL COMPOSITION & OBJECT REFERENCING (MANDATORY):",
+    "1. INSPECT EXISTING WORKSPACE FIRST: Before calling `add_object` or `build_custom_object`, read every object's `id`, `category`, `pos=[x,y,z]`, `dims=[w×d×h m]`, and `rot` in `Visible objects in the room`, plus `Room openings` below. If the visitor asks to create or refine a zone (e.g. 'add a reading corner', 'set up a study nook', 'make a cosy corner', 'add a dining area') and compatible pieces already exist in the workspace (e.g. an accent chair, floor lamp, side table, ottoman, bookshelf), actively REFERENCE those existing pieces by their exact `objectId` (reposition/angle/recolour them or anchor new pieces relative to their coordinates) rather than duplicating pieces or colliding with them.",
+    "2. ZERO OVERLAP — COMPUTE EXPLICIT `[x, 0, z]` + `rotationDeg`: NEVER pass the same `placement` keyword (like `placement: \"window_wall\"` or `\"back_right_corner\"`) to two or more `add_object` calls in the same turn. Instead, pick a genuinely clear quadrant/corner using the floor bounds (`X∈[-halfW,+halfW]`, `Z∈[-halfD,+halfD]`) with >=0.20 m clearance from every existing floor object's `[w×d]` bounding box and >=0.90 m clearance in front of any door opening. Pass explicit `position: [x, 0, z]` and inward-facing `rotationDeg` for EVERY added piece:",
+    "   - Reading corner vignette: place the reading armchair in the chosen clear corner inset ~0.65 m from both walls and angled toward the room center (`rotationDeg`: `-45` back-right, `45` back-left, `-135` front-right, `135` front-left); place the floor lamp `~0.65–0.80 m` behind/beside one shoulder of the chair; place a small side table `~0.55–0.70 m` on the other side of the chair; if adding an ottoman/pouf, place it `~0.75–0.90 m` IN FRONT of the chair along its facing vector (never under the lamp or inside the chair!).",
+    "   - Lounge / conversation vignette: coffee table `~0.95–1.15 m` in front of the sofa along its facing axis; flanking accent chairs angled `±30°–45°` inward with >=0.60 m walkway clearance.",
+    "   - Dining / desk vignette: place chairs cleanly around the table perimeter facing inward toward the table center (`rotationDeg` facing the table), never clipping into the table.",
+    "3. HARMONISE SCALE & REALISM WITH WORKSPACE: Match existing room proportions when creating bespoke pieces via `build_custom_object` (sofa seat 0.42–0.46 m, coffee table 0.38–0.45 m, side table 0.52–0.60 m, dining table 0.75 m, floor lamp 1.55–1.80 m, bookshelf 1.80–2.10 m), and always compose multi-part beveled/chamfered silhouettes with plinths, collars, brass accents, and cushions — never bare single-primitive cylinders or cubes.",
     ...extraDirectives,
     "",
     "EXISTING AURÉVE SITE FURNITURE CATALOGUE (plus 130 theme-adaptive SQLite Archive Vault pieces searchable via `search_catalog`):",
@@ -163,6 +184,7 @@ function buildSystemPrompt(
     `- Selected object id: ${scene.selectedObjectId ?? "none"}`,
     `- Valid theme IDs: ${themeList}, bespoke`,
     `- Surface materials:\n  ${surfaceList}`,
+    `- Room openings (never block doors):\n${openingsLines}`,
     `- Visible objects in the room:\n${objectLines}`,
   ].join("\n");
 }

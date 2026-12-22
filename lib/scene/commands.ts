@@ -310,6 +310,102 @@ function normalizeFloorParametricParts(
   }));
 }
 
+const FLOOR_OVERLAP_EXEMPT_CATEGORIES = new Set([
+  "rug",
+  "curtain",
+  "blinds",
+  "artwork",
+  "mirror",
+  "wall-sconce",
+  "ac",
+  "chandelier",
+  "pendant",
+  "flush-light",
+  "ceiling-fan",
+]);
+
+function halfFootprintXZ(obj: Pick<SceneObject, "dimsM" | "transform">): [number, number] {
+  const w = obj.dimsM.w * (obj.transform.scale[0] ?? 1);
+  const d = obj.dimsM.d * (obj.transform.scale[2] ?? 1);
+  const c = Math.abs(Math.cos(obj.transform.rotationY));
+  const s = Math.abs(Math.sin(obj.transform.rotationY));
+  return [(w * c + d * s) * 0.5, (w * s + d * c) * 0.5];
+}
+
+function collidesWithFloorObjects(
+  candidatePos: [number, number, number],
+  obj: SceneObject,
+  doc: SceneDocument,
+  clearanceM = 0.14,
+): boolean {
+  const [hw, hd] = halfFootprintXZ(obj);
+  for (const other of Object.values(doc.objects)) {
+    if (!other.visible || other.id === obj.id) continue;
+    if (other.anchor !== "floor" || FLOOR_OVERLAP_EXEMPT_CATEGORIES.has(other.category)) continue;
+    const [ohw, ohd] = halfFootprintXZ(other);
+    const dx = Math.abs(candidatePos[0] - other.transform.position[0]);
+    const dz = Math.abs(candidatePos[2] - other.transform.position[2]);
+    if (dx < hw + ohw + clearanceM && dz < hd + ohd + clearanceM) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findNonOverlappingFloorPosition(
+  obj: SceneObject,
+  desiredPos: [number, number, number],
+  doc: SceneDocument,
+): [number, number, number] {
+  const base = snapPositionToRoomBounds(obj, desiredPos, doc.room.dimsM, true);
+  if (obj.anchor !== "floor" || FLOOR_OVERLAP_EXEMPT_CATEGORIES.has(obj.category)) {
+    return base;
+  }
+  if (!collidesWithFloorObjects(base, obj, doc)) {
+    return base;
+  }
+
+  const radii = [0.5, 0.78, 1.08, 1.4, 1.75, 2.15];
+  const dirs: ReadonlyArray<[number, number]> = [
+    [0, 1],
+    [0, -1],
+    [-1, 0],
+    [1, 0],
+    [-0.707, 0.707],
+    [-0.707, -0.707],
+    [0.707, 0.707],
+    [0.707, -0.707],
+    [-0.383, 0.924],
+    [0.383, 0.924],
+    [-0.924, 0.383],
+    [0.924, -0.383],
+  ];
+
+  let bestPos: [number, number, number] | null = null;
+  let bestDistSq = Infinity;
+
+  for (const r of radii) {
+    for (const [ux, uz] of dirs) {
+      const trial = snapPositionToRoomBounds(
+        obj,
+        [base[0] + ux * r, base[1], base[2] + uz * r],
+        doc.room.dimsM,
+        true,
+      );
+      if (!collidesWithFloorObjects(trial, obj, doc)) {
+        const dSq = (trial[0] - base[0]) ** 2 + (trial[2] - base[2]) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestPos = trial;
+        }
+      }
+    }
+    if (bestPos) return bestPos;
+  }
+
+  return base;
+}
+
 export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): CommandExecutionResult {
   const parsed = SceneCommandSchema.safeParse(rawCmd);
   if (!parsed.success) {
@@ -385,11 +481,10 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         reversibility: cat?.reversibility ?? "removable",
       };
 
-      baseObj.transform.position = snapPositionToRoomBounds(
+      baseObj.transform.position = findNonOverlappingFloorPosition(
         baseObj,
         baseObj.transform.position,
-        next.room.dimsM,
-        true,
+        next,
       );
       next.objects[id] = baseObj;
       return {

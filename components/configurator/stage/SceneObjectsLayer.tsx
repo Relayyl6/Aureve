@@ -2274,18 +2274,47 @@ function CatalogObjectSilhouette({
     if (style === "floor_lamp_alabaster_column") {
       return (
         <group>
-          <mesh castShadow position={[0, 0.05, 0]}>
-            <cylinderGeometry args={[0.16, 0.17, 0.1, 24]} />
+          {/* Heavy stepped bronze plinth + brushed brass collar */}
+          <mesh castShadow receiveShadow position={[0, 0.005, 0]} geometry={getBeveledDiscGeometry(0.165, 0.055, 0.012)}>
             <meshStandardMaterial color={baseMat.color} roughness={baseMat.roughness} metalness={baseMat.metalness} />
           </mesh>
-          <mesh castShadow position={[0, 0.8, 0]}>
-            <cylinderGeometry args={[0.1, 0.11, 1.42, 24]} />
-            <meshStandardMaterial
-              color={shadeMat.color}
-              roughness={0.36}
-              emissive="#FFE2B3"
-              emissiveIntensity={glow * 0.85}
-            />
+          <mesh castShadow position={[0, 0.06, 0]} geometry={getBeveledDiscGeometry(0.12, 0.045, 0.01)}>
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.28} metalness={0.85} />
+          </mesh>
+          {/* Slender central brass core rod */}
+          <mesh castShadow position={[0, 0.78, 0]}>
+            <cylinderGeometry args={[0.018, 0.022, 1.38, 16]} />
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.28} metalness={0.86} />
+          </mesh>
+          {/* 3 stacked sculptural glowing alabaster lantern tiers separated by brass accent collars */}
+          {([0.36, 0.78, 1.20] as const).map((ty, idx) => (
+            <group key={idx} position={[0, ty, 0]}>
+              <mesh castShadow receiveShadow>
+                <cylinderGeometry args={[0.088 - idx * 0.005, 0.096 - idx * 0.005, 0.34, 28]} />
+                <meshStandardMaterial
+                  color={shadeMat.color}
+                  roughness={0.42}
+                  emissive="#FFE1AE"
+                  emissiveIntensity={Math.max(0.28, glow * 0.85)}
+                />
+              </mesh>
+              <mesh position={[0, -0.175, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.094 - idx * 0.005, 0.008, 10, 28]} />
+                <meshStandardMaterial color={BRASS_HEX} roughness={0.25} metalness={0.88} />
+              </mesh>
+              <mesh position={[0, 0.175, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.088 - idx * 0.005, 0.008, 10, 28]} />
+                <meshStandardMaterial color={BRASS_HEX} roughness={0.25} metalness={0.88} />
+              </mesh>
+            </group>
+          ))}
+          {/* Domed brushed brass crown cap & finial */}
+          <mesh castShadow position={[0, 1.39, 0]} geometry={getBeveledDiscGeometry(0.086, 0.032, 0.009)}>
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.24} metalness={0.9} />
+          </mesh>
+          <mesh position={[0, 1.44, 0]}>
+            <sphereGeometry args={[0.02, 16, 12]} />
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.22} metalness={0.92} />
           </mesh>
         </group>
       );
@@ -2848,14 +2877,34 @@ function CatalogObjectSilhouette({
     }
     return (
       <group>
-        <mesh position={[0, 0.03, 0]}>
-          <cylinderGeometry args={[w * 0.42, w * 0.42, 0.06, 24]} />
+        {/* Recessed brushed brass / timber plinth ring */}
+        <mesh castShadow position={[0, 0.005, 0]} geometry={getBeveledDiscGeometry(w * 0.43, 0.055, 0.01)}>
           <meshStandardMaterial color={legMat.color} roughness={legMat.roughness} metalness={legMat.metalness} />
         </mesh>
-        <mesh castShadow receiveShadow position={[0, h / 2 + 0.02, 0]}>
-          <cylinderGeometry args={[w * 0.48, w * 0.48, h - 0.06, 28]} />
+        {/* Plush rounded bouclé drum cushion */}
+        <mesh
+          castShadow
+          receiveShadow
+          position={[0, 0.055, 0]}
+          geometry={getBeveledDiscGeometry(w * 0.47, Math.max(0.24, h - 0.065), 0.048)}
+        >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
         </mesh>
+        {/* Sculpted vertical channel pleats around perimeter */}
+        {Array.from({ length: 12 }).map((_, idx) => {
+          const ang = (idx / 12) * Math.PI * 2;
+          const r = w * 0.455;
+          return (
+            <mesh
+              key={idx}
+              castShadow
+              position={[Math.cos(ang) * r, 0.055 + Math.max(0.24, h - 0.065) * 0.5, Math.sin(ang) * r]}
+            >
+              <capsuleGeometry args={[0.026, Math.max(0.12, h - 0.19), 6, 10]} />
+              <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
+            </mesh>
+          );
+        })}
       </group>
     );
   }
