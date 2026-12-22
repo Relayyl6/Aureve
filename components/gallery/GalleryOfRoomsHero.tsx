@@ -806,7 +806,7 @@ export function GalleryOfRoomsHero({
               <button
                 type="button"
                 onClick={() => openCollectionBySeriesId(activeSeriesId)}
-                className={`pointer-events-auto inline-flex whitespace-nowrap items-center gap-1.5 border-b pb-0.5 font-micro text-[9.5px] tracking-[0.14em] uppercase transition-colors sm:text-[10.5px] ${
+                className={`pointer-events-auto inline-flex min-h-[36px] whitespace-nowrap items-center gap-1.5 border-b pb-0.5 font-micro text-[10px] tracking-[0.14em] uppercase transition-colors sm:min-h-0 sm:text-[10.5px] ${
                   nightMode
                     ? "border-[var(--gold-400)]/85 text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
                     : "border-[#1E1418]/80 text-[#1E1418] hover:border-[#5A0F24] hover:text-[#5A0F24]"
@@ -814,26 +814,12 @@ export function GalleryOfRoomsHero({
               >
                 ENTER THE COLLECTION →
               </button>
-
-              {isFocusedMode ? (
-                <button
-                  type="button"
-                  onClick={() => openCollectionBySeriesId(activeSeriesId)}
-                  className={`glass-surface-stage pointer-events-auto whitespace-nowrap rounded-full px-4 py-1.5 font-micro text-[10.5px] tracking-[0.14em] uppercase shadow-lg md:hidden ${
-                    nightMode
-                      ? "border border-[color-mix(in_srgb,var(--gold-400)_42%,transparent)] bg-[rgb(24_3_9_/_0.86)] text-[var(--ivory-50)]"
-                      : "bg-[#2A0C16] text-[#FAF7F2]"
-                  }`}
-                >
-                  OPEN THE COLLECTION
-                </button>
-              ) : null}
             </div>
           </div>
         </div>
 
-        {/* Bottom-Right STUDIO OVERVIEW ↓ Pill across mobile, tablet & desktop (matches bottom-right corner anchor) */}
-        <div className={`pointer-events-auto absolute right-4 bottom-5 z-30 md:right-7 md:bottom-7 ${hudMotion}`}>
+        {/* Bottom-Right STUDIO OVERVIEW ↓ Pill across mobile, tablet & desktop (matches h-11 left arrow row on mobile) */}
+        <div className={`pointer-events-auto absolute right-4 bottom-5 z-30 flex items-center md:right-7 md:bottom-7 ${hudMotion}`}>
           {!isFocusedMode ? (
             <button
               type="button"
@@ -842,7 +828,7 @@ export function GalleryOfRoomsHero({
                   .getElementById("how-it-works")
                   ?.scrollIntoView({ behavior: isReduced ? "auto" : "smooth" })
               }
-              className={`font-micro inline-flex min-h-[38px] items-center rounded-full px-3.5 py-1.5 text-[10px] tracking-[0.12em] uppercase transition-colors sm:text-[10.5px] ${glassPill} ${
+              className={`font-micro inline-flex h-11 items-center rounded-full px-4 text-[10px] tracking-[0.12em] uppercase transition-colors md:h-auto md:min-h-[38px] md:px-3.5 md:py-1.5 sm:text-[10.5px] ${glassPill} ${
                 nightMode
                   ? "text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
                   : "hover:bg-[rgb(255_252_247_/_0.92)]"
@@ -854,7 +840,7 @@ export function GalleryOfRoomsHero({
             <button
               type="button"
               onClick={handleUnfocus}
-              className={`font-micro inline-flex min-h-[38px] items-center rounded-full px-3.5 py-1.5 text-[10px] tracking-[0.12em] uppercase transition-colors sm:text-[10.5px] ${glassPill} ${
+              className={`font-micro inline-flex h-11 items-center rounded-full px-4 text-[10px] tracking-[0.12em] uppercase transition-colors md:h-auto md:min-h-[38px] md:px-3.5 md:py-1.5 sm:text-[10.5px] ${glassPill} ${
                 nightMode
                   ? "text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
                   : "hover:bg-[rgb(255_252_247_/_0.92)]"

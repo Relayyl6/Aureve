@@ -219,6 +219,67 @@ function getCurvedShellGeometry(
   return geo;
 }
 
+/**
+ * Uniform-thickness architectural crescent band (used for true-proportion curved bouclé sofas).
+ * Sweeps [-halfA, +halfA] around arc center (0, +centerZ) in 3D XZ space so the backrest sits at -Z
+ * and the open lounge seat curves gently toward +Z without any squished oval distortion.
+ */
+function getCrescentBandGeometry(
+  outerR: number,
+  innerR: number,
+  halfA: number,
+  centerZ: number,
+  height: number,
+  bevel = 0.024,
+): THREE.ExtrudeGeometry {
+  const key = `crescent:${outerR.toFixed(3)}:${innerR.toFixed(3)}:${halfA.toFixed(3)}:${centerZ.toFixed(3)}:${height.toFixed(3)}:${bevel.toFixed(3)}`;
+  const cached = curvedShellGeoCache.get(key);
+  if (cached) return cached;
+
+  const startA = Math.PI / 2 - halfA;
+  const endA = Math.PI / 2 + halfA;
+  const cy = -centerZ;
+  const midR = (outerR + innerR) / 2;
+  const capR = Math.max(0.015, (outerR - innerR) / 2);
+
+  const shape = new THREE.Shape();
+  shape.absarc(0, cy, outerR, startA, endA, false);
+  // Smooth rounded left end-cap
+  shape.absarc(
+    Math.cos(endA) * midR,
+    cy + Math.sin(endA) * midR,
+    capR,
+    endA,
+    endA + Math.PI,
+    false,
+  );
+  shape.absarc(0, cy, innerR, endA, startA, true);
+  // Smooth rounded right end-cap
+  shape.absarc(
+    Math.cos(startA) * midR,
+    cy + Math.sin(startA) * midR,
+    capR,
+    startA + Math.PI,
+    startA + Math.PI * 2,
+    false,
+  );
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.03, height - bevel * 2),
+    bevelEnabled: true,
+    bevelSegments: 3,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    curveSegments: 32,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, bevel, 0);
+  geo.computeVertexNormals();
+  curvedShellGeoCache.set(key, geo);
+  return geo;
+}
+
 const beveledDiscGeoCache = new Map<string, THREE.ExtrudeGeometry>();
 function getBeveledDiscGeometry(
   radius: number,
@@ -2515,62 +2576,66 @@ function CatalogObjectSilhouette({
       );
     }
 
-    // sofa_curved_boucle — elliptical-bounded crescent base, plush deck & backrest strictly inside w × d bounds
-    const outerR = w * 0.48;
-    const innerR = w * 0.34;
-    const zEllipScale = Math.max(0.38, Math.min(1, (d * 0.48) / outerR));
+    // sofa_curved_boucle — true uniform-thickness architectural crescent sofa (no squished oval)
+    const halfA = 0.46;
+    const outerR = (w * 0.47) / Math.sin(halfA);
+    const seatDepth = Math.min(d * 0.72, 0.76);
+    const innerR = Math.max(0.6, outerR - seatDepth);
+    const backThick = Math.min(0.22, seatDepth * 0.34);
+    const backInnerR = outerR - backThick;
+    const centerZ = (outerR + innerR * Math.cos(halfA)) * 0.5;
+    const pillowR = backInnerR - 0.068;
 
     return (
       <group>
+        {/* Recessed curved walnut plinth */}
         <mesh
           castShadow
           position={[0, 0.01, 0]}
-          scale={[1, 1, zEllipScale]}
-          geometry={getBeveledDiscGeometry(w * 0.44, 0.09, 0.014)}
+          geometry={getCrescentBandGeometry(outerR - 0.055, innerR + 0.055, halfA * 0.96, centerZ, 0.09, 0.012)}
         >
           <meshStandardMaterial color={legMat.color} map={legMat.map} roughness={legMat.roughness} metalness={legMat.metalness} />
         </mesh>
+        {/* Plush full-depth curved bouclé seat deck */}
         <mesh
           castShadow
           receiveShadow
           position={[0, 0.1, 0]}
-          scale={[1, 1, zEllipScale]}
-          geometry={getBeveledDiscGeometry(outerR, 0.26, 0.036)}
+          geometry={getCrescentBandGeometry(outerR, innerR, halfA, centerZ, 0.27, 0.036)}
         >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
         </mesh>
-        {/* Continuous extruded thick curved horseshoe backrest wrap scaled strictly to fit depth */}
+        {/* Continuous uniform-thickness curved backrest & bolster arms */}
         <mesh
           castShadow
           receiveShadow
-          position={[0, 0.26, 0]}
-          scale={[1, 1, zEllipScale]}
-          geometry={getCurvedShellGeometry(outerR, innerR, Math.PI * 0.92, 0.48, 0.026)}
+          position={[0, 0.28, 0]}
+          geometry={getCrescentBandGeometry(outerR, backInnerR, halfA, centerZ, 0.48, 0.028)}
         >
           <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
         </mesh>
-        {/* Layered non-intersecting pillows nestled directly against the inner curved backrest & on top of the seat */}
-        {([-0.58, 0.58] as const).map((ang, i) => (
+        {/* Layered throw pillows nestled flush along the inner curved backrest & resting on the seat deck */}
+        {([-0.26, 0.26] as const).map((ang, i) => (
           <BeveledBox
             key={i}
-            args={[0.35, 0.28, 0.10]}
-            radius={0.034}
+            args={[0.38, 0.30, 0.105]}
+            radius={0.036}
             castShadow
             position={[
-              Math.sin(ang) * innerR * 0.86,
-              0.44,
-              -Math.cos(ang) * innerR * 0.86 * zEllipScale,
+              Math.sin(ang) * pillowR,
+              0.49,
+              centerZ - Math.cos(ang) * pillowR,
             ]}
-            rotation={[-0.14, -ang, 0]}
+            rotation={[-0.18, -ang, 0]}
           >
             <meshStandardMaterial color="#EFE9DE" roughness={0.9} />
           </BeveledBox>
         ))}
         <BeveledBox
-          args={[0.32, 0.24, 0.09]}
-          radius={0.032}
+          args={[0.34, 0.25, 0.095]}
+          radius={0.034}
           castShadow
-          position={[0, 0.41, -innerR * 0.66 * zEllipScale]}
+          position={[0, 0.47, centerZ - (pillowR - 0.045)]}
           rotation={[-0.22, 0, 0]}
         >
           <meshStandardMaterial color="#C99A63" roughness={0.86} />

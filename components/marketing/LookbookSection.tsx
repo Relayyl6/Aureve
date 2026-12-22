@@ -300,9 +300,10 @@ export function LookbookSection() {
     track.style.transform = `translate3d(${-offsetPxRef.current.toFixed(2)}px, 0, 0)`;
 
     const headerRight =
-      headerRightRef.current ?? vw * (isMobile ? 0.72 : 0.44);
-    const fadeStart = headerRight + (isMobile ? 56 : 110);
-    const fadeEnd = headerRight - (isMobile ? 22 : 36);
+      headerRightRef.current ?? vw * (isMobile ? 0.56 : 0.44);
+    const fadeStart = headerRight + (isMobile ? 44 : 110);
+    const fadeEnd = headerRight - (isMobile ? 24 : 36);
+    const shrinkRatio = isMobile ? 0.28 : 0.16;
 
     const children = track.children;
     let logicalX = padLeft;
@@ -320,7 +321,7 @@ export function LookbookSection() {
           innerEl.style.transform = "translate3d(0px, 0, 0) scale(1)";
         } else {
           const compress = smoothstep(fadeStart, fadeEnd, colTriggerX);
-          const scale = 1 - compress * (isMobile ? 0.18 : 0.16);
+          const scale = 1 - compress * shrinkRatio;
           const shrinkHalf = baseW * (1 - scale) * 0.5;
           const tx = -shiftAccum - shrinkHalf;
           shiftAccum += shrinkHalf * 2;
@@ -357,7 +358,7 @@ export function LookbookSection() {
           );
           if (nextCol) {
             isRecyclingRef.current = true;
-            const shrinkRatio = isMobile ? 0.18 : 0.16;
+            const shrinkRatio = isMobile ? 0.28 : 0.16;
             // Subtract exact visually occupied span (outer slot span minus shrunk column shift)
             // so removing cols[0] causes 0.00px horizontal/scale discontinuity for columns 1..N.
             pendingRecycleSpanRef.current += itemSpan - baseFirstW * shrinkRatio;
@@ -535,29 +536,30 @@ export function LookbookSection() {
       ref={sectionRef}
       id="lookbook"
       aria-labelledby="lookbook-heading"
-      className="relative h-[100svh] min-h-[640px] w-full overflow-hidden bg-[var(--surface-page)]"
+      className="relative h-[100svh] min-h-[560px] w-full overflow-hidden bg-[var(--surface-page)] sm:min-h-[640px]"
     >
-      {/* Floating Top-Left Single-Line Monumental Editorial Header */}
+      {/* Floating Top-Left Monumental Editorial Header (2-line compact on mobile so shrink zone sits mid-left; single-line on sm+) */}
       <div
         ref={headerRef}
-        className="pointer-events-none absolute top-16 left-5 z-20 max-w-[94vw] sm:top-20 sm:left-10"
+        className="pointer-events-none absolute top-14 left-4 z-20 w-fit max-w-[92vw] sm:top-20 sm:left-10"
       >
-        <p className="font-mono text-[10px] tracking-[0.22em] uppercase text-[#7A5E35] sm:text-[10.5px] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+        <p className="font-mono text-[9.5px] tracking-[0.2em] uppercase text-[#7A5E35] sm:text-[10.5px] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
           Spaces & Objects Across the Home
         </p>
         <h2
           id="lookbook-heading"
-          className="group mt-1.5 whitespace-nowrap font-display text-[clamp(2.25rem,6.4vw,5.4rem)] leading-[0.94] font-semibold tracking-[-0.025em] text-[var(--text-primary)] drop-shadow-[0_2px_18px_rgba(250,249,246,0.92)] [[data-appearance=burgundy]_&]:drop-shadow-[0_4px_24px_rgba(20,5,10,0.88)]"
+          className="group mt-1 font-display text-[clamp(2.45rem,11.5vw,5.4rem)] leading-[0.9] font-semibold tracking-[-0.025em] text-[var(--text-primary)] drop-shadow-[0_2px_18px_rgba(250,249,246,0.92)] sm:mt-1.5 sm:whitespace-nowrap sm:text-[clamp(2.6rem,6.4vw,5.4rem)] sm:leading-[0.94] [[data-appearance=burgundy]_&]:drop-shadow-[0_4px_24px_rgba(20,5,10,0.88)]"
         >
-          The L
-          <ElongatedO label="o" strokeWidth={5.2} />
-          okbook
+          <span className="block sm:inline">The </span>
+          <span className="block sm:inline">
+            L<ElongatedO label="o" strokeWidth={5.2} />okbook
+          </span>
         </h2>
       </div>
 
       {/* Full-Viewport-Height Edge-to-Edge Bento Infinite Marquee (hover keeps gliding; press & hold pauses) */}
       <div
-        className="relative h-full w-full overflow-hidden pt-[74px] pb-4 sm:pt-[86px] sm:pb-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
+        className="relative h-full w-full overflow-hidden pt-[68px] pb-1.5 sm:pt-[86px] sm:pb-5 cursor-grab active:cursor-grabbing touch-pan-y select-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

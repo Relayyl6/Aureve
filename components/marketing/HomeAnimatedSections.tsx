@@ -620,12 +620,20 @@ export function HomeAnimatedSections() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={VIEWPORT_ONCE}
             transition={{ duration: isReduced ? 0 : 0.5, delay: 0.18, ease: EDITORIAL_EASE }}
-            className="mt-7 flex flex-wrap items-center justify-center gap-3"
+            className="mt-7 flex flex-col items-center justify-center gap-2.5 sm:flex-row sm:gap-3"
           >
-            <PillButton href="/visualise" variant="primary">
+            <PillButton
+              href="/visualise"
+              variant="primary"
+              className="w-full max-w-[260px] py-3.5 text-sm font-semibold sm:w-auto sm:max-w-none sm:py-3"
+            >
               Enter the 3D Room
             </PillButton>
-            <PillButton href="/contact" variant="secondary-light">
+            <PillButton
+              href="/contact"
+              variant="secondary-light"
+              className="min-h-[38px] px-4 py-1.5 text-[12px] opacity-90 sm:min-h-[44px] sm:px-6 sm:py-3 sm:text-sm sm:opacity-100"
+            >
               Book a Consultation
             </PillButton>
           </m.div>
