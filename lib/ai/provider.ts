@@ -12,16 +12,16 @@ export type ResolvedAiModel = {
 };
 
 const DEFAULT_MODELS: Record<AiProviderName, string> = {
-  google: "gemini-flash-latest",
+  google: "gemini-3.5-flash-lite",
   openai: "gpt-4o-mini",
   anthropic: "claude-sonnet-4-5",
 };
 
 const GOOGLE_FALLBACK_ORDER = [
-  "gemini-flash-latest",
   "gemini-3.5-flash-lite",
-  "gemini-3.1-flash-lite-preview",
   "gemini-3-flash-preview",
+  "gemini-flash-latest",
+  "gemini-3.1-flash-lite-preview",
 ] as const;
 
 const unavailableUntil = new Map<string, number>();
@@ -75,8 +75,79 @@ export function resolveAiModelChain(): ResolvedAiModel[] {
 }
 
 function getNonEmptyEnv(name: string): string | null {
-  const value = process.env[name]?.trim().replace(/^["']|["']$/g, "").trim();
-  return value && value.length > 0 ? value : null;
+  const raw = process.env[name];
+  if (!raw) return null;
+  let value = raw.replace(/[\u200B-\u200D\uFEFF]/g, "").trim();
+  // Strip accidental `VAR_NAME=` prefix if someone pasted a whole .env line into Vercel
+  const prefix = `${name}=`;
+  if (value.startsWith(prefix)) {
+    value = value.slice(prefix.length).trim();
+  }
+  // Strip any repeated surrounding straight quotes, smart quotes, or backticks
+  value = value.replace(/^["'`\u201C\u201D\u2018\u2019]+|["'`\u201C\u201D\u2018\u2019]+$/g, "").trim();
+  return value.length > 0 ? value : null;
+}
+
+export function getAiKeyDiagnostics(): {
+  provider: AiProviderName | "none";
+  envVar: string | null;
+  rawLength: number;
+  cleanedLength: number;
+  hadWrappingNoise: boolean;
+  looksValidPrefix: boolean;
+} {
+  const gName =
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY !== undefined &&
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY.trim().length > 0
+      ? "GOOGLE_GENERATIVE_AI_API_KEY"
+      : process.env.GEMINI_API_KEY !== undefined &&
+          process.env.GEMINI_API_KEY.trim().length > 0
+        ? "GEMINI_API_KEY"
+        : null;
+  if (gName) {
+    const raw = process.env[gName] ?? "";
+    const cleaned = getNonEmptyEnv(gName) ?? "";
+    return {
+      provider: "google",
+      envVar: gName,
+      rawLength: raw.length,
+      cleanedLength: cleaned.length,
+      hadWrappingNoise: raw !== cleaned,
+      looksValidPrefix: cleaned.startsWith("AIza") || cleaned.startsWith("AQ."),
+    };
+  }
+  if (getNonEmptyEnv("OPENAI_API_KEY")) {
+    const raw = process.env.OPENAI_API_KEY ?? "";
+    const cleaned = getNonEmptyEnv("OPENAI_API_KEY") ?? "";
+    return {
+      provider: "openai",
+      envVar: "OPENAI_API_KEY",
+      rawLength: raw.length,
+      cleanedLength: cleaned.length,
+      hadWrappingNoise: raw !== cleaned,
+      looksValidPrefix: cleaned.startsWith("sk-"),
+    };
+  }
+  if (getNonEmptyEnv("ANTHROPIC_API_KEY")) {
+    const raw = process.env.ANTHROPIC_API_KEY ?? "";
+    const cleaned = getNonEmptyEnv("ANTHROPIC_API_KEY") ?? "";
+    return {
+      provider: "anthropic",
+      envVar: "ANTHROPIC_API_KEY",
+      rawLength: raw.length,
+      cleanedLength: cleaned.length,
+      hadWrappingNoise: raw !== cleaned,
+      looksValidPrefix: cleaned.startsWith("sk-ant-"),
+    };
+  }
+  return {
+    provider: "none",
+    envVar: null,
+    rawLength: 0,
+    cleanedLength: 0,
+    hadWrappingNoise: false,
+    looksValidPrefix: false,
+  };
 }
 
 function getGoogleApiKey(): string | null {

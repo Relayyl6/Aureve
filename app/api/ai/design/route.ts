@@ -8,7 +8,11 @@ import {
   type UIMessage,
 } from "ai";
 import { GALLERY_PREFERENCE_THEMES } from "@/lib/gallery/theme-collections";
-import { markAiModelUnavailable, resolveAiModelChain } from "@/lib/ai/provider";
+import {
+  getAiKeyDiagnostics,
+  markAiModelUnavailable,
+  resolveAiModelChain,
+} from "@/lib/ai/provider";
 import {
   AddObjectInputSchema,
   AiDesignRequestSchema,
@@ -39,6 +43,9 @@ import {
 import { searchCatalogForAi } from "@/lib/ai/tool-mapper";
 import { searchCatalogueVault } from "@/lib/db/catalogue-vault-db";
 import { SURFACE_MATERIALS } from "@/lib/scene/catalog";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_REQUESTS = 20;
@@ -413,15 +420,25 @@ export async function POST(request: Request): Promise<Response> {
               onError: () => capturedPreOutputError ?? "Temporary model unavailability.",
             });
             for await (const chunk of uiStream) {
-              if (chunk.type === "error" && !emittedMeaningful && idx < modelChain.length - 1) {
+              if (chunk.type === "error" && !emittedMeaningful) {
                 lastErrText = capturedPreOutputError || chunk.errorText || lastErrText;
-                if (lastErrText.includes("429") || lastErrText.includes("quota")) {
-                  markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
-                } else if (lastErrText.includes("503") || lastErrText.includes("demand")) {
-                  markAiModelUnavailable(candidate.modelId, 3 * 60 * 1000);
+                if (/api key not valid|api_key_invalid/i.test(lastErrText)) {
+                  const diag = getAiKeyDiagnostics();
+                  writer.write({
+                    type: "error",
+                    errorText: `API key not valid (env=${diag.envVar ?? "none"}, len=${diag.cleanedLength}, rawLen=${diag.rawLength}, prefixOk=${diag.looksValidPrefix}, noise=${diag.hadWrappingNoise}).`,
+                  });
+                  return;
                 }
-                hitPreOutputError = true;
-                break;
+                if (idx < modelChain.length - 1) {
+                  if (lastErrText.includes("429") || lastErrText.includes("quota")) {
+                    markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
+                  } else if (lastErrText.includes("503") || lastErrText.includes("demand")) {
+                    markAiModelUnavailable(candidate.modelId, 3 * 60 * 1000);
+                  }
+                  hitPreOutputError = true;
+                  break;
+                }
               }
               if (chunk.type === "start") {
                 if (sentStart) continue;

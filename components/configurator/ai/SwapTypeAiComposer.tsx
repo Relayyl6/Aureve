@@ -257,7 +257,9 @@ export function SwapTypeAiComposer({
         </div>
       ) : error ? (
         <p role="alert" className="text-[11px] text-[#9B1C2E]">
-          Could not reach the assistant right now. Try again shortly.
+          {/api key/i.test(error.message ?? "")
+            ? "The AI API key configured on this deployment is invalid. Update GOOGLE_GENERATIVE_AI_API_KEY in Vercel Environment Variables and redeploy."
+            : "Could not reach the assistant right now. Try again shortly."}
         </p>
       ) : null}
 

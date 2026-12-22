@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { NextResponse } from "next/server";
-import { resolveAiModel } from "@/lib/ai/provider";
+import { resolveAiModelChain } from "@/lib/ai/provider";
 import {
   buildDeterministicRoomBrief,
   RoomBriefRequestSchema,
@@ -75,8 +75,8 @@ export async function POST(request: Request) {
   const fallback = buildDeterministicRoomBrief(input);
   const generatedAt = new Date().toISOString();
 
-  const resolved = resolveAiModel();
-  if (!resolved) {
+  const modelChain = resolveAiModelChain();
+  if (modelChain.length === 0) {
     const response: GeneratedRoomBrief = {
       ...fallback,
       source: "studio-spec",
@@ -85,34 +85,39 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, brief: response }, { status: 200 });
   }
 
-  try {
-    const { text } = await generateText({
-      model: resolved.model,
-      maxOutputTokens: 320,
-      system: [
-        "You are the senior architectural brief writer for Auréve Studio in Abuja, Nigeria.",
-        "Write a concise, warm, editorial room description (3 to 4 sentences, under 95 words) that prepares our Abuja design & procurement team for a private consultation.",
-        "Cite ONLY the exact dimensions, finishes, furniture pieces, bespoke custom pieces, lighting, mode (owner/renter), and client preferences supplied in the JSON.",
-        "Never invent square metres, materials, brands, timelines, or prices.",
-        "Spell the studio name 'Auréve' with the accent. Return plain prose only (no markdown headings or bullet points).",
-      ].join(" "),
-      prompt: JSON.stringify(input),
-    });
+  for (const candidate of modelChain) {
+    try {
+      const { text } = await generateText({
+        model: candidate.model,
+        maxOutputTokens: 320,
+        maxRetries: 0,
+        system: [
+          "You are the senior architectural brief writer for Auréve Studio in Abuja, Nigeria.",
+          "Write a concise, warm, editorial room description (3 to 4 sentences, under 95 words) that prepares our Abuja design & procurement team for a private consultation.",
+          "Cite ONLY the exact dimensions, finishes, furniture pieces, bespoke custom pieces, lighting, mode (owner/renter), and client preferences supplied in the JSON.",
+          "Never invent square metres, materials, brands, timelines, or prices.",
+          "Spell the studio name 'Auréve' with the accent. Return plain prose only (no markdown headings or bullet points).",
+        ].join(" "),
+        prompt: JSON.stringify(input),
+      });
 
-    const cleanedNarrative = text.trim().replace(/\s+/g, " ");
-    const response: GeneratedRoomBrief = {
-      ...fallback,
-      narrative: cleanedNarrative.length >= 40 ? cleanedNarrative : fallback.narrative,
-      source: cleanedNarrative.length >= 40 ? "ai" : "studio-spec",
-      generatedAt,
-    };
-    return NextResponse.json({ ok: true, brief: response }, { status: 200 });
-  } catch {
-    const response: GeneratedRoomBrief = {
-      ...fallback,
-      source: "studio-spec",
-      generatedAt,
-    };
-    return NextResponse.json({ ok: true, brief: response }, { status: 200 });
+      const cleanedNarrative = text.trim().replace(/\s+/g, " ");
+      const response: GeneratedRoomBrief = {
+        ...fallback,
+        narrative: cleanedNarrative.length >= 40 ? cleanedNarrative : fallback.narrative,
+        source: cleanedNarrative.length >= 40 ? "ai" : "studio-spec",
+        generatedAt,
+      };
+      return NextResponse.json({ ok: true, brief: response }, { status: 200 });
+    } catch {
+      // Try next healthy model in fallback chain
+    }
   }
+
+  const response: GeneratedRoomBrief = {
+    ...fallback,
+    source: "studio-spec",
+    generatedAt,
+  };
+  return NextResponse.json({ ok: true, brief: response }, { status: 200 });
 }
