@@ -12,16 +12,16 @@ export type ResolvedAiModel = {
 };
 
 const DEFAULT_MODELS: Record<AiProviderName, string> = {
-  google: "gemini-3-flash-preview",
+  google: "gemini-flash-latest",
   openai: "gpt-4o-mini",
   anthropic: "claude-sonnet-4-5",
 };
 
 const GOOGLE_FALLBACK_ORDER = [
-  "gemini-3-flash-preview",
+  "gemini-flash-latest",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite-preview",
-  "gemini-flash-latest",
+  "gemini-3-flash-preview",
 ] as const;
 
 const unavailableUntil = new Map<string, number>();
