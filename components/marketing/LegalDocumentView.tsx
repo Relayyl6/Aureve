@@ -60,10 +60,10 @@ function renderRuledDisplayTitle(title: string): ReactNode {
           <>
             {word.slice(0, ruledCharIdx)}
             <span className="relative inline-block">
-              <span className="inline-block origin-top scale-y-[0.83]">{word[ruledCharIdx]}</span>
+              <span>{word[ruledCharIdx]}</span>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-[0.03em] bottom-[0.11em] h-[0.042em] bg-[#8A6A3A] [[data-appearance=burgundy]_&]:bg-[#E3C27A]"
+                className="pointer-events-none absolute inset-x-[0.02em] bottom-[0.16em] h-[0.036em] bg-[#8A6A3A] [[data-appearance=burgundy]_&]:bg-[#E3C27A]"
               />
             </span>
             {word.slice(ruledCharIdx + 1)}
@@ -108,7 +108,7 @@ export function LegalDocumentView({
             </span>
           </div>
 
-          <h1 className="mt-4 font-display text-[clamp(2.8rem,6.5vw,5.4rem)] leading-[0.98] font-semibold tracking-[-0.025em] uppercase text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+          <h1 className="mt-4 font-display text-[clamp(2.8rem,6.5vw,5.4rem)] leading-[1.02] font-semibold tracking-[0.01em] uppercase text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
             {renderRuledDisplayTitle(title)}
           </h1>
 
