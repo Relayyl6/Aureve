@@ -27,7 +27,11 @@ export function readStoredBespokeTargetIds(): string[] {
   if (typeof window === "undefined") return EMPTY_BESPOKE;
   try {
     const raw = window.localStorage.getItem(BESPOKE_TARGETS_KEY);
-    if (!raw) return EMPTY_BESPOKE;
+    if (!raw) {
+      cachedRaw = null;
+      cachedList = EMPTY_BESPOKE;
+      return EMPTY_BESPOKE;
+    }
     if (raw === cachedRaw) return cachedList;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return EMPTY_BESPOKE;
@@ -43,7 +47,11 @@ export function readStoredBespokePicks(): StoredBespokePick[] {
   if (typeof window === "undefined") return EMPTY_PICKS;
   try {
     const raw = window.localStorage.getItem(BESPOKE_PICKS_KEY);
-    if (!raw) return EMPTY_PICKS;
+    if (!raw) {
+      cachedPicksRaw = null;
+      cachedPicks = EMPTY_PICKS;
+      return EMPTY_PICKS;
+    }
     if (raw === cachedPicksRaw) return cachedPicks;
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return EMPTY_PICKS;
@@ -109,18 +117,54 @@ export function saveActiveBespokePicks(picks: StoredBespokePick[]): void {
 
 export { BESPOKE_EVENT };
 
-function surfaceChanged(
+function canonicalSurfaceKey(key: string): string {
+  return key === "wall_main" ? "wall" : key === "wall_feature" ? "feature_wall" : key;
+}
+
+function customMaterialChanged(
+  cur: MaterialChoice["customMaterial"],
+  base: MaterialChoice["customMaterial"],
+): boolean {
+  if (!cur && !base) return false;
+  if (!cur || !base) return true;
+  return (
+    cur.name !== base.name ||
+    cur.family !== base.family ||
+    Math.abs(cur.roughness - base.roughness) > 0.01 ||
+    Math.abs(cur.metalness - base.metalness) > 0.01 ||
+    Math.abs((cur.sheen ?? 0) - (base.sheen ?? 0)) > 0.01 ||
+    Math.abs((cur.opacity ?? 1) - (base.opacity ?? 1)) > 0.01 ||
+    (cur.sourceImageUrl ?? "") !== (base.sourceImageUrl ?? "")
+  );
+}
+
+function materialChoiceChanged(
   cur: MaterialChoice | undefined,
   base: MaterialChoice | undefined,
 ): boolean {
   if (!cur && !base) return false;
   if (!cur || !base) return true;
+  const uvChanged =
+    (cur.uvScaleM === undefined) !== (base.uvScaleM === undefined) ||
+    (cur.uvScaleM !== undefined &&
+      base.uvScaleM !== undefined &&
+      Math.abs(cur.uvScaleM - base.uvScaleM) > 0.01);
   return (
     cur.materialId !== base.materialId ||
     (cur.tint ?? "") !== (base.tint ?? "") ||
     (cur.customColor ?? "") !== (base.customColor ?? "") ||
-    (cur.pattern ?? "") !== (base.pattern ?? "")
+    (cur.pattern ?? "") !== (base.pattern ?? "") ||
+    (cur.grainDirection ?? "") !== (base.grainDirection ?? "") ||
+    uvChanged ||
+    customMaterialChanged(cur.customMaterial, base.customMaterial)
   );
+}
+
+function surfaceChanged(
+  cur: MaterialChoice | undefined,
+  base: MaterialChoice | undefined,
+): boolean {
+  return materialChoiceChanged(cur, base);
 }
 
 function partsChanged(cur: SceneObject["parts"], base: SceneObject["parts"]): boolean {
@@ -128,14 +172,7 @@ function partsChanged(cur: SceneObject["parts"], base: SceneObject["parts"]): bo
   const baseKeys = Object.keys(base);
   if (curKeys.length !== baseKeys.length) return true;
   for (const k of curKeys) {
-    const c = cur[k];
-    const b = base[k];
-    if (!c || !b) return true;
-    if (
-      c.materialId !== b.materialId ||
-      (c.tint ?? "") !== (b.tint ?? "") ||
-      (c.customColor ?? "") !== (b.customColor ?? "")
-    ) {
+    if (materialChoiceChanged(cur[k], base[k])) {
       return true;
     }
   }
@@ -147,8 +184,50 @@ function stateChanged(cur: SceneObject["state"], base: SceneObject["state"]): bo
     (cur?.drawerOpen ?? false) !== (base?.drawerOpen ?? false) ||
     (cur?.doorOpen ?? false) !== (base?.doorOpen ?? false) ||
     Math.abs((cur?.curtainOpen ?? 0) - (base?.curtainOpen ?? 0)) > 0.05 ||
-    (cur?.lightOn ?? true) !== (base?.lightOn ?? true)
+    (cur?.lightOn ?? true) !== (base?.lightOn ?? true) ||
+    (cur?.fanSpinning ?? false) !== (base?.fanSpinning ?? false)
   );
+}
+
+function parametricSpecChanged(
+  cur: SceneObject["parametricSpec"],
+  base: SceneObject["parametricSpec"],
+): boolean {
+  if (!cur && !base) return false;
+  if (!cur || !base) return true;
+  if (
+    (cur.sourcePrompt ?? "") !== (base.sourcePrompt ?? "") ||
+    (cur.sizeAssumption ?? "") !== (base.sizeAssumption ?? "") ||
+    (cur.externalGlbUrl ?? "") !== (base.externalGlbUrl ?? "") ||
+    cur.parts.length !== base.parts.length
+  ) {
+    return true;
+  }
+  for (let i = 0; i < cur.parts.length; i += 1) {
+    const cp = cur.parts[i]!;
+    const bp = base.parts[i]!;
+    if (
+      cp.id !== bp.id ||
+      cp.label !== bp.label ||
+      cp.shape !== bp.shape ||
+      cp.materialFamily !== bp.materialFamily ||
+      cp.color !== bp.color ||
+      Math.abs(cp.roughness - bp.roughness) > 0.01 ||
+      Math.abs(cp.metalness - bp.metalness) > 0.01 ||
+      Math.abs(cp.position[0] - bp.position[0]) > 0.005 ||
+      Math.abs(cp.position[1] - bp.position[1]) > 0.005 ||
+      Math.abs(cp.position[2] - bp.position[2]) > 0.005 ||
+      Math.abs(cp.rotation[0] - bp.rotation[0]) > 0.01 ||
+      Math.abs(cp.rotation[1] - bp.rotation[1]) > 0.01 ||
+      Math.abs(cp.rotation[2] - bp.rotation[2]) > 0.01 ||
+      Math.abs(cp.size[0] - bp.size[0]) > 0.005 ||
+      Math.abs(cp.size[1] - bp.size[1]) > 0.005 ||
+      Math.abs(cp.size[2] - bp.size[2]) > 0.005
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function objectChanged(cur: SceneObject, base: SceneObject | undefined): boolean {
@@ -157,6 +236,7 @@ function objectChanged(cur: SceneObject, base: SceneObject | undefined): boolean
   if (cur.catalogId !== base.catalogId) return true;
   if ((cur.customArtUrl ?? "") !== (base.customArtUrl ?? "")) return true;
   if (stateChanged(cur.state, base.state)) return true;
+  if (parametricSpecChanged(cur.parametricSpec, base.parametricSpec)) return true;
   if (
     Math.abs(cur.dimsM.w - base.dimsM.w) > 0.02 ||
     Math.abs(cur.dimsM.d - base.dimsM.d) > 0.02 ||
@@ -168,7 +248,10 @@ function objectChanged(cur: SceneObject, base: SceneObject | undefined): boolean
     Math.abs(cur.transform.position[0] - base.transform.position[0]) > 0.05 ||
     Math.abs(cur.transform.position[1] - base.transform.position[1]) > 0.05 ||
     Math.abs(cur.transform.position[2] - base.transform.position[2]) > 0.05 ||
-    Math.abs(cur.transform.rotationY - base.transform.rotationY) > 0.05
+    Math.abs(cur.transform.rotationY - base.transform.rotationY) > 0.05 ||
+    Math.abs(cur.transform.scale[0] - base.transform.scale[0]) > 0.01 ||
+    Math.abs(cur.transform.scale[1] - base.transform.scale[1]) > 0.01 ||
+    Math.abs(cur.transform.scale[2] - base.transform.scale[2]) > 0.01
   ) {
     return true;
   }
@@ -187,20 +270,22 @@ export function computeBespokeTargetIds(
   if (!baselineDoc) return [];
 
   const changed: string[] = [];
+  const seenSurfaces = new Set<string>();
 
   for (const [sKey, sChoice] of Object.entries(doc.room.surfaces) as Array<
     [keyof SceneDocument["room"]["surfaces"], MaterialChoice]
   >) {
-    if (surfaceChanged(sChoice, baselineDoc.room.surfaces[sKey])) {
-      changed.push(sKey);
-    }
+    if (!surfaceChanged(sChoice, baselineDoc.room.surfaces[sKey])) continue;
+    const canonical = canonicalSurfaceKey(String(sKey));
+    if (seenSurfaces.has(canonical)) continue;
+    seenSurfaces.add(canonical);
+    changed.push(String(sKey));
   }
 
   for (const obj of Object.values(doc.objects)) {
     const baseObj = baselineDoc.objects[obj.id];
-    if (objectChanged(obj, baseObj)) {
-      changed.push(obj.id);
-    }
+    if (!objectChanged(obj, baseObj) || !obj.visible) continue;
+    changed.push(obj.id);
   }
 
   return changed;
@@ -273,8 +358,7 @@ export function computeBespokePicks(
     [keyof SceneDocument["room"]["surfaces"], MaterialChoice]
   >) {
     if (!surfaceChanged(sChoice, baselineDoc.room.surfaces[sKey])) continue;
-    const canonical =
-      sKey === "wall_main" ? "wall" : sKey === "wall_feature" ? "feature_wall" : sKey;
+    const canonical = canonicalSurfaceKey(String(sKey));
     if (seenSurfaces.has(canonical)) continue;
     seenSurfaces.add(canonical);
     const matDef = getMaterialById(sChoice.materialId);

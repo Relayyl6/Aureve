@@ -6,7 +6,7 @@ import type {
   RoomOpening,
   SceneDocument,
 } from "./schema";
-import { snapPositionToRoomBounds } from "./spatial";
+import { reconcileRoomObjectsToPolygon, snapPositionToRoomBounds } from "./spatial";
 
 export type LayoutTemplateStyle = "Standard" | "Open Plan" | "Compact" | "Executive";
 
@@ -824,6 +824,7 @@ export function applyFloorPlanTemplate(
     heightM: matchingRoom.heightM,
   };
   next.room.openings = matchingRoom.openings.map((o) => ({ ...o }));
+  delete next.room.customPolygon;
 
   for (const obj of Object.values(next.objects)) {
     obj.transform.position = snapPositionToRoomBounds(
@@ -1038,6 +1039,8 @@ export function updateRoomDimensions(
   wallMode: FloorPlanWallResizeMode = "expand",
 ): SceneDocument {
   const next = structuredClone(doc);
+  const prevW = next.room.dimsM.widthM;
+  const prevD = next.room.dimsM.depthM;
   const resolved = propagateFloorPlanRoomResize(
     next.floorPlan.rooms,
     next.room.id,
@@ -1061,13 +1064,20 @@ export function updateRoomDimensions(
   }
 
   // Re-snap all placed objects cleanly inside the updated room envelope
-  for (const obj of Object.values(next.objects)) {
-    obj.transform.position = snapPositionToRoomBounds(
-      obj,
-      obj.transform.position,
-      next.room.dimsM,
-      false,
-    );
+  if (next.room.customPolygon && next.room.customPolygon.length >= 3) {
+    const ratioX = prevW > 0 ? widthM / prevW : 1;
+    const ratioZ = prevD > 0 ? depthM / prevD : 1;
+    reconcileRoomObjectsToPolygon(next, next.room.customPolygon, ratioX, ratioZ);
+  } else {
+    for (const obj of Object.values(next.objects)) {
+      obj.transform.position = snapPositionToRoomBounds(
+        obj,
+        obj.transform.position,
+        next.room.dimsM,
+        false,
+        next.room.customPolygon,
+      );
+    }
   }
 
   return next;

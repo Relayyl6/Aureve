@@ -3,7 +3,9 @@ import {
   saveActiveDesignState,
   saveBespokeRoomBrief,
   saveFullRoomSnapshots,
+  setCustomArtUrl,
 } from "@/lib/design-session";
+import { saveCustomFloorPlanSketch } from "@/lib/floorplan-sketch";
 import { computeBespokePicks, saveActiveBespokePicks } from "@/lib/scene/diff";
 import { LIVING_01_LIGHTING_PRESETS, type LightGroupId } from "@/lib/configurator/lighting";
 import {
@@ -11,7 +13,6 @@ import {
   buildDefaultOpeningsForRoom,
   getFloorPlanTemplateById,
   getHouseTemplates,
-  templateToFloorPlan,
 } from "./floorplan";
 import {
   executeCommand,
@@ -34,14 +35,21 @@ export type SceneStoreApi = StoreApi<SceneStoreState>;
 export const SCENE_DOC_STORAGE_KEY = "aureve:scene-doc-v2";
 const MAX_HISTORY = 50;
 
+export type SceneHistoryEntry = {
+  doc: SceneDocument;
+  baselineDoc: SceneDocument;
+};
+
 export type SceneStoreState = {
   doc: SceneDocument;
   baselineDoc: SceneDocument;
   /** Per-room snapshots inside the current house so switching Bedroom <-> Parlour keeps edits */
   roomSnapshotsById: Record<string, SceneDocument>;
+  /** Parallel map preserving each room's original baseline for accurate bespoke diffs */
+  baselineSnapshotsById: Record<string, SceneDocument>;
   compareMode: boolean;
-  past: SceneDocument[];
-  future: SceneDocument[];
+  past: SceneHistoryEntry[];
+  future: SceneHistoryEntry[];
   selectedObjectId: string | null;
   selectedSurfaceId: SurfaceId | null;
   selectedPartId: string | null;
@@ -138,9 +146,27 @@ export function readStoredSceneDocument(): SceneDocument | null {
   }
 }
 
-function pushHistory(past: SceneDocument[], entry: SceneDocument): SceneDocument[] {
-  const next = [...past, structuredClone(entry)];
+function pushHistory(
+  past: SceneHistoryEntry[],
+  doc: SceneDocument,
+  baselineDoc: SceneDocument,
+): SceneHistoryEntry[] {
+  const next = [
+    ...past,
+    { doc: structuredClone(doc), baselineDoc: structuredClone(baselineDoc) },
+  ];
   return next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+}
+
+function hasCustomArtInDoc(doc: SceneDocument): boolean {
+  return Object.values(doc.objects).some((o) => Boolean(o.customArtUrl));
+}
+
+function clearRoomScopedArtifacts(options: { clearSketch: boolean; clearArt: boolean }): void {
+  saveBespokeRoomBrief(null);
+  void saveFullRoomSnapshots([]);
+  if (options.clearSketch) saveCustomFloorPlanSketch(null);
+  if (options.clearArt) setCustomArtUrl(null);
 }
 
 function applyDeepThemeToDoc(current: SceneDocument, themeId: string): {
@@ -153,13 +179,17 @@ function applyDeepThemeToDoc(current: SceneDocument, themeId: string): {
     roomType,
     themeId,
     current.floorPlan.templateId,
+    current.room.id,
   );
 
-  // Preserve custom dimensions, custom openings, floor plan geometry, mode, lifestyle, and custom artwork URLs
+  // Preserve custom dimensions, polygon, openings, floor plan geometry, mode, lifestyle, and custom artwork URLs
   const prevCustomArt = Object.values(current.objects).find((o) => o.customArtUrl)?.customArtUrl;
   rebuilt.room.id = current.room.id;
   rebuilt.room.name = current.room.name;
   rebuilt.room.dimsM = { ...current.room.dimsM };
+  rebuilt.room.customPolygon = current.room.customPolygon
+    ? current.room.customPolygon.map((p) => ({ ...p }))
+    : undefined;
   rebuilt.room.openings = current.room.openings.map((o) => ({ ...o }));
   rebuilt.floorPlan = structuredClone(current.floorPlan);
   rebuilt.mode = current.mode;
@@ -177,6 +207,7 @@ function applyDeepThemeToDoc(current: SceneDocument, themeId: string): {
       obj.transform.position,
       rebuilt.room.dimsM,
       false,
+      rebuilt.room.customPolygon,
     );
     if (prevCustomArt && (obj.category === "artwork" || obj.slotId === "artwork_wall")) {
       obj.customArtUrl = prevCustomArt;
@@ -184,6 +215,158 @@ function applyDeepThemeToDoc(current: SceneDocument, themeId: string): {
   }
 
   return { nextDoc: rebuilt, nextBaseline: structuredClone(rebuilt) };
+}
+
+function buildHouseTypeDoc(
+  current: SceneDocument,
+  houseType: HouseTypeId,
+  templateId?: string,
+): {
+  nextDoc: SceneDocument;
+  nextBaseline: SceneDocument;
+  templateLabel: string;
+} {
+  const templates = getHouseTemplates(houseType);
+  const tmpl = (templateId ? getFloorPlanTemplateById(templateId) : undefined) ?? templates[0]!;
+  const activePlanRoom = tmpl.rooms.find((r) => r.roomId === tmpl.activeRoomId) ?? tmpl.rooms[0]!;
+  const presetKind = (
+    activePlanRoom.roomType === "office" ? "study" : activePlanRoom.roomType
+  ) as PresetRoomType;
+  const nextDoc = buildSceneDocument(
+    houseType,
+    presetKind,
+    current.themeId,
+    tmpl.id,
+    activePlanRoom.roomId,
+  );
+  nextDoc.mode = current.mode;
+  nextDoc.lifestyle = current.lifestyle ? structuredClone(current.lifestyle) : undefined;
+  const customArt = Object.values(current.objects).find((o) => o.customArtUrl)?.customArtUrl;
+  if (customArt) {
+    const artObj = Object.values(nextDoc.objects).find((o) => o.category === "artwork");
+    if (artObj) artObj.customArtUrl = customArt;
+  }
+  return {
+    nextDoc,
+    nextBaseline: structuredClone(nextDoc),
+    templateLabel: tmpl.label,
+  };
+}
+
+function buildRoomInPlanDoc(
+  current: SceneDocument,
+  currentBaseline: SceneDocument,
+  roomSnapshotsById: Record<string, SceneDocument>,
+  baselineSnapshotsById: Record<string, SceneDocument>,
+  planRoomId: string,
+): {
+  nextDoc: SceneDocument;
+  nextBaseline: SceneDocument;
+  updatedSnapshots: Record<string, SceneDocument>;
+  updatedBaselines: Record<string, SceneDocument>;
+  roomLabel: string;
+} | null {
+  const targetPlanRoom = current.floorPlan.rooms.find((r) => r.id === planRoomId);
+  if (!targetPlanRoom) return null;
+  if (targetPlanRoom.id === current.room.id) return null;
+
+  const updatedSnapshots: Record<string, SceneDocument> = {
+    ...roomSnapshotsById,
+    [current.room.id]: structuredClone(current),
+  };
+  const updatedBaselines: Record<string, SceneDocument> = {
+    ...baselineSnapshotsById,
+    [current.room.id]: structuredClone(currentBaseline),
+  };
+
+  let nextDoc: SceneDocument;
+  let nextBaseline: SceneDocument;
+  const existingSnapshot = updatedSnapshots[planRoomId];
+
+  if (existingSnapshot && existingSnapshot.themeId === current.themeId) {
+    nextDoc = structuredClone(existingSnapshot);
+    nextDoc.floorPlan = {
+      ...structuredClone(current.floorPlan),
+      activeRoomId: planRoomId,
+    };
+    nextDoc.room.dimsM = {
+      widthM: targetPlanRoom.widthM,
+      depthM: targetPlanRoom.depthM,
+      heightM: targetPlanRoom.heightM,
+    };
+    for (const obj of Object.values(nextDoc.objects)) {
+      obj.transform.position = snapPositionToRoomBounds(
+        obj,
+        obj.transform.position,
+        nextDoc.room.dimsM,
+        false,
+        nextDoc.room.customPolygon,
+      );
+    }
+    const existingBaseline = updatedBaselines[planRoomId];
+    nextBaseline = existingBaseline
+      ? structuredClone(existingBaseline)
+      : structuredClone(nextDoc);
+  } else {
+    const presetKind = (
+      targetPlanRoom.kind === "office" ? "study" : targetPlanRoom.kind
+    ) as PresetRoomType;
+    nextDoc = buildSceneDocument(
+      current.houseType,
+      presetKind,
+      current.themeId,
+      current.floorPlan.templateId,
+      targetPlanRoom.id,
+    );
+    const tpl = getFloorPlanTemplateById(current.floorPlan.templateId);
+    const tplRoom = tpl?.rooms.find((r) => r.roomId === planRoomId);
+    nextDoc.room.id = targetPlanRoom.id;
+    nextDoc.room.name = targetPlanRoom.label;
+    nextDoc.room.kind = targetPlanRoom.kind;
+    nextDoc.room.packId = targetPlanRoom.roomPackId;
+    nextDoc.room.dimsM = {
+      widthM: targetPlanRoom.widthM,
+      depthM: targetPlanRoom.depthM,
+      heightM: targetPlanRoom.heightM,
+    };
+    nextDoc.room.openings = tplRoom
+      ? tplRoom.openings.map((o) => ({ ...o }))
+      : buildDefaultOpeningsForRoom(
+          targetPlanRoom.id,
+          targetPlanRoom.kind,
+          targetPlanRoom.widthM,
+          targetPlanRoom.depthM,
+        );
+    nextDoc.floorPlan = {
+      ...structuredClone(current.floorPlan),
+      activeRoomId: planRoomId,
+    };
+    nextDoc.mode = current.mode;
+    for (const obj of Object.values(nextDoc.objects)) {
+      obj.transform.position = snapPositionToRoomBounds(
+        obj,
+        obj.transform.position,
+        nextDoc.room.dimsM,
+        false,
+        nextDoc.room.customPolygon,
+      );
+    }
+    nextBaseline = structuredClone(nextDoc);
+  }
+
+  return {
+    nextDoc,
+    nextBaseline,
+    updatedSnapshots: {
+      ...updatedSnapshots,
+      [nextDoc.room.id]: structuredClone(nextDoc),
+    },
+    updatedBaselines: {
+      ...updatedBaselines,
+      [nextDoc.room.id]: structuredClone(nextBaseline),
+    },
+    roomLabel: targetPlanRoom.label,
+  };
 }
 
 export function createSceneStore(options?: {
@@ -199,6 +382,7 @@ export function createSceneStore(options?: {
     doc: bootDoc,
     baselineDoc: structuredClone(bootDoc),
     roomSnapshotsById: { [bootDoc.room.id]: structuredClone(bootDoc) },
+    baselineSnapshotsById: { [bootDoc.room.id]: structuredClone(bootDoc) },
     compareMode: false,
     past: [],
     future: [],
@@ -270,7 +454,7 @@ export function createSceneStore(options?: {
           ...s.roomSnapshotsById,
           [nextDoc.room.id]: structuredClone(nextDoc),
         },
-        past: pushHistory(s.past, s.doc),
+        past: pushHistory(s.past, s.doc, s.baselineDoc),
         future: [],
         fitWarnings: res.warnings,
         lastNotice: res.applied[0] ?? null,
@@ -303,6 +487,20 @@ export function createSceneStore(options?: {
 
       if (!hasStructural) {
         const res = executeCommandBatch(state.doc, cmds);
+        // Transactional: if any command failed, do not commit partial mutations
+        if (res.rejected.length > 0) {
+          set({
+            lastNotice: res.rejected[0]?.reason ?? "Batch rejected",
+            lastNoticeKind: "warning",
+          });
+          return {
+            ok: false,
+            nextDoc: state.doc,
+            applied: [],
+            rejected: res.rejected,
+            warnings: state.fitWarnings,
+          };
+        }
         if (res.applied.length > 0) {
           set((s) => ({
             doc: res.nextDoc,
@@ -311,36 +509,74 @@ export function createSceneStore(options?: {
               ...s.roomSnapshotsById,
               [res.nextDoc.room.id]: structuredClone(res.nextDoc),
             },
-            past: pushHistory(s.past, s.doc),
+            past: pushHistory(s.past, s.doc, s.baselineDoc),
             future: [],
             fitWarnings: res.warnings,
             lastNotice:
-              res.rejected[0]?.reason ??
-              (res.applied.length === 1
+              res.applied.length === 1
                 ? res.applied[0]!
-                : `Applied ${res.applied.length} updates`),
-            lastNoticeKind: res.rejected.length > 0 ? "warning" : "info",
+                : `Applied ${res.applied.length} updates`,
+            lastNoticeKind: "info",
           }));
           if (shouldPersist) safePersistDoc(res.nextDoc);
-        } else if (res.rejected[0]) {
-          set({ lastNotice: res.rejected[0].reason, lastNoticeKind: "warning" });
         }
         return res;
       }
 
       const beforeDoc = state.doc;
+      const beforeBaseline = state.baselineDoc;
       let workingDoc = structuredClone(beforeDoc);
+      let workingBaseline = structuredClone(beforeBaseline);
+      let workingSnapshots = { ...state.roomSnapshotsById };
+      let workingBaselines = { ...state.baselineSnapshotsById };
+      let clearSketch = false;
       const applied: string[] = [];
       const rejected: CommandExecutionResult["rejected"] = [];
 
       for (const cmd of cmds) {
         if (cmd.type === "apply_theme") {
-          workingDoc = applyDeepThemeToDoc(workingDoc, cmd.themeId).nextDoc;
+          const themed = applyDeepThemeToDoc(workingDoc, cmd.themeId);
+          workingDoc = themed.nextDoc;
+          workingBaseline = themed.nextBaseline;
+          workingSnapshots[workingDoc.room.id] = structuredClone(workingDoc);
+          workingBaselines[workingDoc.room.id] = structuredClone(workingBaseline);
           applied.push(`Applied ${cmd.themeId} collection`);
+        } else if (cmd.type === "set_house_type") {
+          const built = buildHouseTypeDoc(workingDoc, cmd.houseType, cmd.floorPlanTemplateId);
+          workingDoc = built.nextDoc;
+          workingBaseline = built.nextBaseline;
+          workingSnapshots = { [workingDoc.room.id]: structuredClone(workingDoc) };
+          workingBaselines = { [workingDoc.room.id]: structuredClone(workingBaseline) };
+          clearSketch = true;
+          applied.push(`Loaded ${built.templateLabel}`);
+        } else if (cmd.type === "set_room_in_plan") {
+          const switched = buildRoomInPlanDoc(
+            workingDoc,
+            workingBaseline,
+            workingSnapshots,
+            workingBaselines,
+            cmd.roomId,
+          );
+          if (!switched) {
+            if (cmd.roomId !== workingDoc.room.id) {
+              rejected.push({
+                command: cmd,
+                reason: `Room "${cmd.roomId}" was not found in the active floor plan.`,
+              });
+            }
+            continue;
+          }
+          workingDoc = switched.nextDoc;
+          workingBaseline = switched.nextBaseline;
+          workingSnapshots = switched.updatedSnapshots;
+          workingBaselines = switched.updatedBaselines;
+          clearSketch = true;
+          applied.push(`Entered ${switched.roomLabel}`);
         } else {
           const stepRes = executeCommand(workingDoc, cmd);
           if (stepRes.ok) {
             workingDoc = stepRes.nextDoc;
+            workingSnapshots[workingDoc.room.id] = structuredClone(workingDoc);
             applied.push(...stepRes.applied);
           } else {
             rejected.push(...stepRes.rejected);
@@ -348,27 +584,51 @@ export function createSceneStore(options?: {
         }
       }
 
+      // Transactional: do not commit partial mutations if any command in the batch was rejected
+      if (rejected.length > 0) {
+        set({
+          lastNotice: rejected[0]?.reason ?? "Batch rejected",
+          lastNoticeKind: "warning",
+        });
+        return {
+          ok: false,
+          nextDoc: beforeDoc,
+          applied: [],
+          rejected,
+          warnings: state.fitWarnings,
+        };
+      }
+
       const warnings = runSpatialFitCheck(workingDoc);
       if (applied.length > 0) {
         set((s) => ({
           doc: workingDoc,
+          baselineDoc: workingBaseline,
           compareMode: false,
-          roomSnapshotsById: {
-            ...s.roomSnapshotsById,
-            [workingDoc.room.id]: structuredClone(workingDoc),
-          },
-          past: pushHistory(s.past, beforeDoc),
+          roomSnapshotsById: workingSnapshots,
+          baselineSnapshotsById: workingBaselines,
+          past: pushHistory(s.past, beforeDoc, beforeBaseline),
           future: [],
+          selectedObjectId: null,
+          selectedSurfaceId: null,
+          selectedPartId: null,
+          draggingObjectId: null,
+          dragStartSnapshot: null,
           fitWarnings: warnings,
           lastNotice:
-            rejected[0]?.reason ??
-            (applied.length === 1 ? applied[0]! : `Applied ${applied.length} updates`),
-          lastNoticeKind: rejected.length > 0 ? "warning" : "info",
+            applied.length === 1 ? applied[0]! : `Applied ${applied.length} updates`,
+          lastNoticeKind: "info",
         }));
-        if (shouldPersist) safePersistDoc(workingDoc);
+        if (shouldPersist) {
+          safePersistDoc(workingDoc, true);
+          clearRoomScopedArtifacts({
+            clearSketch,
+            clearArt: !hasCustomArtInDoc(workingDoc),
+          });
+        }
       }
       return {
-        ok: applied.length > 0 && rejected.length === 0,
+        ok: applied.length > 0,
         nextDoc: workingDoc,
         applied,
         rejected,
@@ -381,44 +641,61 @@ export function createSceneStore(options?: {
       if (s.past.length === 0) return false;
       const previous = s.past[s.past.length - 1]!;
       const nextPast = s.past.slice(0, -1);
-      const warnings = runSpatialFitCheck(previous);
+      const warnings = runSpatialFitCheck(previous.doc);
       set({
-        doc: previous,
+        doc: previous.doc,
+        baselineDoc: previous.baselineDoc,
         compareMode: false,
         roomSnapshotsById: {
           ...s.roomSnapshotsById,
-          [previous.room.id]: structuredClone(previous),
+          [previous.doc.room.id]: structuredClone(previous.doc),
+        },
+        baselineSnapshotsById: {
+          ...s.baselineSnapshotsById,
+          [previous.doc.room.id]: structuredClone(previous.baselineDoc),
         },
         past: nextPast,
-        future: [structuredClone(s.doc), ...s.future].slice(0, MAX_HISTORY),
+        future: [
+          { doc: structuredClone(s.doc), baselineDoc: structuredClone(s.baselineDoc) },
+          ...s.future,
+        ].slice(0, MAX_HISTORY),
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: warnings,
         lastNotice: "Undid last change",
         lastNoticeKind: "info",
       });
-      if (shouldPersist) safePersistDoc(previous);
+      if (shouldPersist) safePersistDoc(previous.doc);
       return true;
     },
 
     redo: () => {
       const s = get();
       if (s.future.length === 0) return false;
-      const nextDoc = s.future[0]!;
+      const nextEntry = s.future[0]!;
       const nextFuture = s.future.slice(1);
-      const warnings = runSpatialFitCheck(nextDoc);
+      const warnings = runSpatialFitCheck(nextEntry.doc);
       set({
-        doc: nextDoc,
+        doc: nextEntry.doc,
+        baselineDoc: nextEntry.baselineDoc,
         compareMode: false,
         roomSnapshotsById: {
           ...s.roomSnapshotsById,
-          [nextDoc.room.id]: structuredClone(nextDoc),
+          [nextEntry.doc.room.id]: structuredClone(nextEntry.doc),
         },
-        past: pushHistory(s.past, s.doc),
+        baselineSnapshotsById: {
+          ...s.baselineSnapshotsById,
+          [nextEntry.doc.room.id]: structuredClone(nextEntry.baselineDoc),
+        },
+        past: pushHistory(s.past, s.doc, s.baselineDoc),
         future: nextFuture,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: warnings,
         lastNotice: "Redid change",
         lastNoticeKind: "info",
       });
-      if (shouldPersist) safePersistDoc(nextDoc);
+      if (shouldPersist) safePersistDoc(nextEntry.doc);
       return true;
     },
 
@@ -537,7 +814,7 @@ export function createSceneStore(options?: {
         fitWarnings: runSpatialFitCheck(workingDoc),
         draggingObjectId: null,
         dragStartSnapshot: null,
-        past: pushHistory(cur.past, startSnap),
+        past: pushHistory(cur.past, startSnap, cur.baselineDoc),
         future: [],
         roomSnapshotsById: {
           ...cur.roomSnapshotsById,
@@ -568,143 +845,72 @@ export function createSceneStore(options?: {
 
     setHouseType: (houseType, templateId) => {
       const s = get();
-      const templates = getHouseTemplates(houseType);
-      const tmpl =
-        (templateId ? getFloorPlanTemplateById(templateId) : undefined) ?? templates[0]!;
-      const activePlanRoom =
-        tmpl.rooms.find((r) => r.roomId === tmpl.activeRoomId) ?? tmpl.rooms[0]!;
-      const presetKind = (
-        activePlanRoom.roomType === "office" ? "study" : activePlanRoom.roomType
-      ) as PresetRoomType;
-      const nextDoc = buildSceneDocument(houseType, presetKind, s.doc.themeId, tmpl.id);
-      nextDoc.mode = s.doc.mode;
-      nextDoc.lifestyle = s.doc.lifestyle ? structuredClone(s.doc.lifestyle) : undefined;
-      const customArt = Object.values(s.doc.objects).find((o) => o.customArtUrl)?.customArtUrl;
-      if (customArt) {
-        const artObj = Object.values(nextDoc.objects).find((o) => o.category === "artwork");
-        if (artObj) artObj.customArtUrl = customArt;
-      }
+      const { nextDoc, nextBaseline, templateLabel } = buildHouseTypeDoc(
+        s.doc,
+        houseType,
+        templateId,
+      );
 
       set((cur) => ({
         doc: nextDoc,
-        baselineDoc: structuredClone(nextDoc),
+        baselineDoc: nextBaseline,
         roomSnapshotsById: { [nextDoc.room.id]: structuredClone(nextDoc) },
+        baselineSnapshotsById: { [nextDoc.room.id]: structuredClone(nextBaseline) },
         compareMode: false,
-        past: pushHistory(cur.past, cur.doc),
+        past: pushHistory(cur.past, cur.doc, cur.baselineDoc),
         future: [],
         selectedObjectId: null,
         selectedSurfaceId: null,
         selectedPartId: null,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: runSpatialFitCheck(nextDoc),
-        lastNotice: `Loaded ${tmpl.label}`,
+        lastNotice: `Loaded ${templateLabel}`,
         lastNoticeKind: "info",
       }));
       if (shouldPersist) {
         safePersistDoc(nextDoc, true);
-        saveBespokeRoomBrief(null);
-        void saveFullRoomSnapshots([]);
+        clearRoomScopedArtifacts({
+          clearSketch: true,
+          clearArt: !hasCustomArtInDoc(nextDoc),
+        });
       }
     },
 
     selectRoomInPlan: (planRoomId) => {
       const s = get();
-      const targetPlanRoom = s.doc.floorPlan.rooms.find((r) => r.id === planRoomId);
-      if (!targetPlanRoom) return;
-      if (targetPlanRoom.id === s.doc.room.id) return;
-
-      // Save current room first
-      const updatedSnapshots = {
-        ...s.roomSnapshotsById,
-        [s.doc.room.id]: structuredClone(s.doc),
-      };
-
-      let nextDoc: SceneDocument;
-      const existingSnapshot = updatedSnapshots[planRoomId];
-      if (existingSnapshot && existingSnapshot.themeId === s.doc.themeId) {
-        nextDoc = structuredClone(existingSnapshot);
-        nextDoc.floorPlan = {
-          ...structuredClone(s.doc.floorPlan),
-          activeRoomId: planRoomId,
-        };
-        // Keep room 3D dimensions synced with any coupled wall propagation from neighbouring rooms
-        nextDoc.room.dimsM = {
-          widthM: targetPlanRoom.widthM,
-          depthM: targetPlanRoom.depthM,
-          heightM: targetPlanRoom.heightM,
-        };
-        for (const obj of Object.values(nextDoc.objects)) {
-          obj.transform.position = snapPositionToRoomBounds(
-            obj,
-            obj.transform.position,
-            nextDoc.room.dimsM,
-            false,
-          );
-        }
-      } else {
-        const presetKind = (
-          targetPlanRoom.kind === "office" ? "study" : targetPlanRoom.kind
-        ) as PresetRoomType;
-        nextDoc = buildSceneDocument(
-          s.doc.houseType,
-          presetKind,
-          s.doc.themeId,
-          s.doc.floorPlan.templateId,
-        );
-        const tpl = getFloorPlanTemplateById(s.doc.floorPlan.templateId);
-        const tplRoom = tpl?.rooms.find((r) => r.roomId === planRoomId);
-        nextDoc.room.id = targetPlanRoom.id;
-        nextDoc.room.name = targetPlanRoom.label;
-        nextDoc.room.kind = targetPlanRoom.kind;
-        nextDoc.room.packId = targetPlanRoom.roomPackId;
-        nextDoc.room.dimsM = {
-          widthM: targetPlanRoom.widthM,
-          depthM: targetPlanRoom.depthM,
-          heightM: targetPlanRoom.heightM,
-        };
-        nextDoc.room.openings = tplRoom
-          ? tplRoom.openings.map((o) => ({ ...o }))
-          : buildDefaultOpeningsForRoom(
-              targetPlanRoom.id,
-              targetPlanRoom.kind,
-              targetPlanRoom.widthM,
-              targetPlanRoom.depthM,
-            );
-        nextDoc.floorPlan = {
-          ...structuredClone(s.doc.floorPlan),
-          activeRoomId: planRoomId,
-        };
-        nextDoc.mode = s.doc.mode;
-        for (const obj of Object.values(nextDoc.objects)) {
-          obj.transform.position = snapPositionToRoomBounds(
-            obj,
-            obj.transform.position,
-            nextDoc.room.dimsM,
-            false,
-          );
-        }
-      }
+      const switched = buildRoomInPlanDoc(
+        s.doc,
+        s.baselineDoc,
+        s.roomSnapshotsById,
+        s.baselineSnapshotsById,
+        planRoomId,
+      );
+      if (!switched) return;
 
       set((cur) => ({
-        doc: nextDoc,
-        baselineDoc: structuredClone(nextDoc),
-        roomSnapshotsById: {
-          ...updatedSnapshots,
-          [nextDoc.room.id]: structuredClone(nextDoc),
-        },
+        doc: switched.nextDoc,
+        baselineDoc: switched.nextBaseline,
+        roomSnapshotsById: switched.updatedSnapshots,
+        baselineSnapshotsById: switched.updatedBaselines,
         compareMode: false,
-        past: pushHistory(cur.past, cur.doc),
+        past: pushHistory(cur.past, cur.doc, cur.baselineDoc),
         future: [],
         selectedObjectId: null,
         selectedSurfaceId: null,
         selectedPartId: null,
-        fitWarnings: runSpatialFitCheck(nextDoc),
-        lastNotice: `Entered ${targetPlanRoom.label}`,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
+        fitWarnings: runSpatialFitCheck(switched.nextDoc),
+        lastNotice: `Entered ${switched.roomLabel}`,
         lastNoticeKind: "info",
       }));
       if (shouldPersist) {
-        safePersistDoc(nextDoc, true);
-        saveBespokeRoomBrief(null);
-        void saveFullRoomSnapshots([]);
+        safePersistDoc(switched.nextDoc, true);
+        clearRoomScopedArtifacts({
+          clearSketch: true,
+          clearArt: !hasCustomArtInDoc(switched.nextDoc),
+        });
       }
     },
 
@@ -713,22 +919,35 @@ export function createSceneStore(options?: {
       const tpl = getFloorPlanTemplateById(templateId);
       if (!tpl) return;
       const updated = applyFloorPlanTemplate(s.doc, templateId);
-      // If active room kind changed significantly, ensure furniture fits
+      const nextBaseline = structuredClone(updated);
       const warnings = runSpatialFitCheck(updated);
       set((cur) => ({
         doc: updated,
+        baselineDoc: nextBaseline,
         compareMode: false,
         roomSnapshotsById: {
           ...cur.roomSnapshotsById,
           [updated.room.id]: structuredClone(updated),
         },
-        past: pushHistory(cur.past, cur.doc),
+        baselineSnapshotsById: {
+          ...cur.baselineSnapshotsById,
+          [updated.room.id]: structuredClone(nextBaseline),
+        },
+        past: pushHistory(cur.past, cur.doc, cur.baselineDoc),
         future: [],
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: warnings,
         lastNotice: `Applied ${tpl.label} floor plan`,
         lastNoticeKind: "info",
       }));
-      if (shouldPersist) safePersistDoc(updated, true);
+      if (shouldPersist) {
+        safePersistDoc(updated, true);
+        clearRoomScopedArtifacts({
+          clearSketch: true,
+          clearArt: !hasCustomArtInDoc(updated),
+        });
+      }
     },
 
     applyTheme: (themeId) => {
@@ -741,12 +960,18 @@ export function createSceneStore(options?: {
           ...cur.roomSnapshotsById,
           [nextDoc.room.id]: structuredClone(nextDoc),
         },
+        baselineSnapshotsById: {
+          ...cur.baselineSnapshotsById,
+          [nextDoc.room.id]: structuredClone(nextBaseline),
+        },
         compareMode: false,
-        past: pushHistory(cur.past, cur.doc),
+        past: pushHistory(cur.past, cur.doc, cur.baselineDoc),
         future: [],
         selectedObjectId: null,
         selectedSurfaceId: null,
         selectedPartId: null,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: runSpatialFitCheck(nextDoc),
         lastNotice:
           themeId === "bespoke"
@@ -754,7 +979,14 @@ export function createSceneStore(options?: {
             : `Curated room with ${themeId.replace(/-/g, " ")} collection`,
         lastNoticeKind: "info",
       }));
-      if (shouldPersist) safePersistDoc(nextDoc, true);
+      if (shouldPersist) {
+        safePersistDoc(nextDoc, true);
+        // Do NOT wipe drawn floorplan sketch on pure theme swap
+        clearRoomScopedArtifacts({
+          clearSketch: false,
+          clearArt: !hasCustomArtInDoc(nextDoc),
+        });
+      }
     },
 
     toggleCompareMode: (force) =>
@@ -783,7 +1015,7 @@ export function createSceneStore(options?: {
         if (shouldPersist) safePersistDoc(nextDoc);
         return {
           doc: nextDoc,
-          past: pushHistory(s.past, s.doc),
+          past: pushHistory(s.past, s.doc, s.baselineDoc),
           future: [],
           lastNotice: `Switched to ${mode} mode`,
           lastNoticeKind: "info",
@@ -824,7 +1056,7 @@ export function createSceneStore(options?: {
         if (shouldPersist) safePersistDoc(nextDoc);
         return {
           doc: nextDoc,
-          past: pushHistory(s.past, s.doc),
+          past: pushHistory(s.past, s.doc, s.baselineDoc),
           future: [],
           lastNotice: `${groupId.charAt(0).toUpperCase() + groupId.slice(1)} lights turned ${nextOn ? "on" : "off"}`,
           lastNoticeKind: "info",
@@ -839,26 +1071,40 @@ export function createSceneStore(options?: {
         roomType,
         s.doc.themeId,
         s.doc.floorPlan.templateId,
+        s.doc.room.id,
       );
       fresh.mode = s.doc.mode;
+      const nextBaseline = structuredClone(fresh);
       set((cur) => ({
         doc: fresh,
-        baselineDoc: structuredClone(fresh),
+        baselineDoc: nextBaseline,
         roomSnapshotsById: {
           ...cur.roomSnapshotsById,
           [fresh.room.id]: structuredClone(fresh),
         },
+        baselineSnapshotsById: {
+          ...cur.baselineSnapshotsById,
+          [fresh.room.id]: structuredClone(nextBaseline),
+        },
         compareMode: false,
-        past: pushHistory(cur.past, cur.doc),
+        past: pushHistory(cur.past, cur.doc, cur.baselineDoc),
         future: [],
         selectedObjectId: null,
         selectedSurfaceId: null,
         selectedPartId: null,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: runSpatialFitCheck(fresh),
         lastNotice: "Room reset to collection template",
         lastNoticeKind: "info",
       }));
-      if (shouldPersist) safePersistDoc(fresh, true);
+      if (shouldPersist) {
+        safePersistDoc(fresh, true);
+        clearRoomScopedArtifacts({
+          clearSketch: true,
+          clearArt: !hasCustomArtInDoc(fresh),
+        });
+      }
     },
 
     loadDocument: (nextDoc, baseline) => {
@@ -867,12 +1113,15 @@ export function createSceneStore(options?: {
         doc: structuredClone(nextDoc),
         baselineDoc: base,
         roomSnapshotsById: { [nextDoc.room.id]: structuredClone(nextDoc) },
+        baselineSnapshotsById: { [nextDoc.room.id]: structuredClone(base) },
         compareMode: false,
         past: [],
         future: [],
         selectedObjectId: null,
         selectedSurfaceId: null,
         selectedPartId: null,
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: runSpatialFitCheck(nextDoc),
         lastNotice: null,
       });
@@ -888,14 +1137,18 @@ export function createSceneStore(options?: {
         roomType,
         stored.meta?.baselineThemeId ?? stored.themeId,
         stored.floorPlan.templateId,
+        stored.room.id,
       );
       set({
         doc: stored,
         baselineDoc: freshBaseline,
         roomSnapshotsById: { [stored.room.id]: structuredClone(stored) },
+        baselineSnapshotsById: { [stored.room.id]: structuredClone(freshBaseline) },
         compareMode: false,
         past: [],
         future: [],
+        draggingObjectId: null,
+        dragStartSnapshot: null,
         fitWarnings: runSpatialFitCheck(stored),
       });
       return stored;

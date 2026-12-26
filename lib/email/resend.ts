@@ -38,6 +38,7 @@ export type ConsultationEmailStudioSpec = {
   roomName?: string;
   houseType?: string;
   dimsLabel?: string;
+  customPolygon?: Array<{ xM: number; zM: number }>;
   themeName?: string;
   mode?: "owner" | "renter";
   lightingLabel?: string;
@@ -279,6 +280,23 @@ function buildOwnerEmailHtml(
         ? `<p style="margin:12px 0 0;font-size:12.5px;color:#4A0E1E;"><strong>Client Preferences:</strong> ${escapeHtml(spec.preferences.join(" · "))}</p>`
         : "";
 
+    const polygonSummaryHtml =
+      spec.customPolygon && spec.customPolygon.length >= 3
+        ? (() => {
+            const pts = spec.customPolygon;
+            let area2 = 0;
+            const walls: string[] = [];
+            for (let i = 0; i < pts.length; i++) {
+              const a = pts[i]!;
+              const b = pts[(i + 1) % pts.length]!;
+              area2 += a.xM * b.zM - b.xM * a.zM;
+              walls.push(`W${i + 1}: ${Math.hypot(b.xM - a.xM, b.zM - a.zM).toFixed(2)} m`);
+            }
+            const areaSqm = Math.abs(area2) / 2;
+            return `<p style="margin:10px 0 0;font-size:12px;color:#4A0E1E;"><strong>Custom Polygon Footprint (${pts.length} walls · ${areaSqm.toFixed(1)} m²):</strong> ${escapeHtml(walls.join(" · "))}</p>`;
+          })()
+        : "";
+
     const notesHtml = spec.studioNotes
       ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.6;color:#2C1A20;"><strong>Studio Notes:</strong> ${escapeHtml(spec.studioNotes)}</p>`
       : "";
@@ -290,6 +308,7 @@ function buildOwnerEmailHtml(
       elementsTableHtml ||
       captureLogHtml ||
       prefsHtml ||
+      polygonSummaryHtml ||
       notesHtml
     ) {
       studioSpecHtml = `
@@ -302,6 +321,7 @@ function buildOwnerEmailHtml(
               ? `<p style="margin:0;font-size:13px;color:#2A0C16;font-weight:500;">${escapeHtml(summaryBits.join(" · "))}</p>`
               : ""
           }
+          ${polygonSummaryHtml}
           ${highlightsRows}
           ${changesHtml}
           ${elementsTableHtml}
@@ -494,6 +514,18 @@ function buildPlainTextDossier(payload: ConsultationEmailPayload): string {
     if (s.roomName) lines.push(`Room: ${s.roomName}`);
     if (s.houseType) lines.push(`House Type: ${s.houseType}`);
     if (s.dimsLabel) lines.push(`Dimensions: ${s.dimsLabel}`);
+    if (s.customPolygon && s.customPolygon.length >= 3) {
+      const pts = s.customPolygon;
+      let area2 = 0;
+      const walls: string[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i]!;
+        const b = pts[(i + 1) % pts.length]!;
+        area2 += a.xM * b.zM - b.xM * a.zM;
+        walls.push(`W${i + 1} ${Math.hypot(b.xM - a.xM, b.zM - a.zM).toFixed(2)}m`);
+      }
+      lines.push(`Custom Polygon Footprint: ${pts.length} walls (${(Math.abs(area2) / 2).toFixed(1)} m²) — ${walls.join(" · ")}`);
+    }
     if (s.themeName) lines.push(`Direction / Theme: ${s.themeName}`);
     if (s.mode) lines.push(`Mode: ${s.mode === "renter" ? "Renter" : "Owner"}`);
     if (s.lightingDetail || s.lightingLabel) {
@@ -625,6 +657,23 @@ export async function sendConsultationEmail(
   );
   const plainDossier = buildPlainTextDossier(payload);
 
+  const subject = `Auréve Consultation Request — ${payload.name}${payload.roomBrief?.headline ? ` (${payload.roomBrief.headline})` : ""}`;
+  const clientAckHtml = `
+    <div style="margin:0;padding:28px 16px;background:#F5F0E7;font-family:Georgia,serif;color:#180A0F;">
+      <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD5C6;border-radius:14px;padding:28px;">
+        <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">AURÉVE STUDIO · ABUJA</p>
+        <h2 style="margin:0 0 12px;font-size:22px;font-weight:500;color:#4A0E1E;">Thank you, ${escapeHtml(payload.name)}.</h2>
+        <p style="margin:0 0 14px;font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#2C1A20;">
+          We have received your consultation details${payload.roomBrief ? " alongside your 3D studio architectural brief" : ""}. Simply reply to this email if you would like to add extra notes or photos for the studio team.
+        </p>
+        <p style="margin:0;font-family:system-ui,sans-serif;font-size:12px;color:#6E5C62;">Reference: ${escapeHtml(payload.enquiryId)}</p>
+      </div>
+    </div>
+  `;
+  const clientAckText = `AURÉVE STUDIO · ABUJA\n\nThank you, ${payload.name}.\n\nWe have received your consultation details${payload.roomBrief ? " alongside your 3D studio architectural brief" : ""}. Simply reply to this email if you would like to add extra notes or photos for the studio team.\n\nReference: ${payload.enquiryId}\n`;
+  const dossierFilename = `aureve-studio-brief-${payload.enquiryId}.txt`;
+  const dossierBuffer = Buffer.from(plainDossier, "utf-8");
+
   // 1. Direct SMTP path (Gmail App Password / Studio SMTP — paste email + password)
   if (smtpConfig && ownerToEmail && fromAddress) {
     try {
@@ -633,7 +682,7 @@ export async function sendConsultationEmail(
         from: `Auréve Studio <${fromAddress}>`,
         to: ownerToEmail,
         replyTo: `${payload.name} <${payload.email}>`,
-        subject: `Auréve Consultation Request — ${payload.name}${payload.roomBrief?.headline ? ` (${payload.roomBrief.headline})` : ""}`,
+        subject,
         html,
         text: plainDossier,
         attachments: [
@@ -644,8 +693,8 @@ export async function sendConsultationEmail(
             cid: att.cid,
           })),
           {
-            filename: `aureve-studio-brief-${payload.enquiryId}.txt`,
-            content: Buffer.from(plainDossier, "utf-8"),
+            filename: dossierFilename,
+            content: dossierBuffer,
             contentType: "text/plain; charset=utf-8",
           },
         ],
@@ -659,18 +708,8 @@ export async function sendConsultationEmail(
             to: payload.email,
             replyTo: `Auréve Studio <${ownerReplyTo}>`,
             subject: "We received your Auréve Studio room brief",
-            html: `
-              <div style="margin:0;padding:28px 16px;background:#F5F0E7;font-family:Georgia,serif;color:#180A0F;">
-                <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD5C6;border-radius:14px;padding:28px;">
-                  <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">AURÉVE STUDIO · ABUJA</p>
-                  <h2 style="margin:0 0 12px;font-size:22px;font-weight:500;color:#4A0E1E;">Thank you, ${escapeHtml(payload.name)}.</h2>
-                  <p style="margin:0 0 14px;font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#2C1A20;">
-                    We have received your consultation details${payload.roomBrief ? " alongside your 3D studio architectural brief" : ""}. Simply reply to this email if you would like to add extra notes or photos for the studio team.
-                  </p>
-                  <p style="margin:0;font-family:system-ui,sans-serif;font-size:12px;color:#6E5C62;">Reference: ${escapeHtml(payload.enquiryId)}</p>
-                </div>
-              </div>
-            `,
+            html: clientAckHtml,
+            text: clientAckText,
           })
           .catch(() => {
             // Secondary acknowledgement failure does not fail the primary owner delivery
@@ -690,6 +729,18 @@ export async function sendConsultationEmail(
   }
 
   try {
+    const resendAttachments = [
+      ...imageAttachments.map((att) => ({
+        filename: att.filename,
+        content: att.content.toString("base64"),
+        content_id: att.cid,
+      })),
+      {
+        filename: dossierFilename,
+        content: dossierBuffer.toString("base64"),
+      },
+    ];
+
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -697,14 +748,42 @@ export async function sendConsultationEmail(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: fromAddress,
+        from: `Auréve Studio <${fromAddress}>`,
         to: [ownerToEmail],
         reply_to: payload.email,
-        subject: `Auréve Consultation Request — ${payload.name}`,
+        subject,
         html,
+        text: plainDossier,
+        attachments: resendAttachments,
       }),
     });
-    return { status: res.ok ? "sent" : "failed" };
+
+    if (!res.ok) {
+      return { status: "failed" };
+    }
+
+    // Send client acknowledgement copy via Resend as well
+    if (ownerReplyTo && payload.email && payload.email !== ownerToEmail) {
+      await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: `Auréve Studio <${fromAddress}>`,
+          to: [payload.email],
+          reply_to: `Auréve Studio <${ownerReplyTo}>`,
+          subject: "We received your Auréve Studio room brief",
+          html: clientAckHtml,
+          text: clientAckText,
+        }),
+      }).catch(() => {
+        // Secondary acknowledgement failure does not fail the primary owner delivery
+      });
+    }
+
+    return { status: "sent" };
   } catch {
     return { status: "failed" };
   }

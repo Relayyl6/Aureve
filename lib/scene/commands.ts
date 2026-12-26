@@ -6,7 +6,12 @@ import {
   getHouseTypeTemplate,
   MATERIALS_BY_ID,
 } from "./catalog";
-import { propagateFloorPlanRoomResize } from "./floorplan";
+import {
+  buildDefaultOpeningsForRoom,
+  getFloorPlanTemplateById,
+  getOpeningsForTemplateRoom,
+  propagateFloorPlanRoomResize,
+} from "./floorplan";
 import {
   HouseTypeIdSchema,
   ParametricPartSchema,
@@ -16,6 +21,7 @@ import {
   type SceneObject,
 } from "./schema";
 import {
+  clampFootprintInsidePolygon,
   reconcileRoomObjectsToPolygon,
   runSpatialFitCheck,
   snapPositionToRoomBounds,
@@ -280,19 +286,36 @@ export function findSupportedChildIds(
   return result;
 }
 
+const FLOOR_SUPPORTING_CATEGORY_RE =
+  /(table|console|cabinet|sideboard|credenza|desk|nightstand|bedside|dresser|wardrobe|island|counter|bench|shelf|bookcase|stand|vanity|ottoman|stool|bar|buffet|chest|furniture)/i;
+
+function isFloorSupportingReplacement(obj: SceneObject): boolean {
+  if (obj.anchor !== "floor") return false;
+  if (NON_SUPPORTING_CATEGORIES.has(obj.category)) return false;
+  return FLOOR_SUPPORTING_CATEGORY_RE.test(obj.category);
+}
+
 function clampChildXZ(
   child: SceneObject,
   x: number,
   y: number,
   z: number,
   roomDims: { widthM: number; depthM: number; heightM: number },
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>,
 ): [number, number, number] {
   const halfW = Math.max(0.1, roomDims.widthM / 2 - 0.06);
   const halfD = Math.max(0.1, roomDims.depthM / 2 - 0.06);
+  let cx = Math.max(-halfW, Math.min(halfW, x));
+  let cz = Math.max(-halfD, Math.min(halfD, z));
+  if (customPolygon && customPolygon.length >= 3) {
+    const clamped = clampFootprintInsidePolygon(cx, cz, 0.06, 0.06, customPolygon, 0.04);
+    cx = clamped.x;
+    cz = clamped.z;
+  }
   return [
-    roundMm(Math.max(-halfW, Math.min(halfW, x))),
+    roundMm(cx),
     roundMm(Math.max(0, Math.min(roomDims.heightM - 0.05, y))),
-    roundMm(Math.max(-halfD, Math.min(halfD, z))),
+    roundMm(cz),
   ];
 }
 
@@ -318,6 +341,7 @@ function resolveAnchorTransitionY(
     return currentY;
   }
   if (nextAnchor === "window") {
+    if (category === "curtain") return 0;
     if (prevAnchor !== "window" || currentY < 0.7) {
       return Math.round(roomHeightM * 0.5 * 1000) / 1000;
     }
@@ -638,20 +662,23 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           false,
           next.room.customPolygon,
         );
-        const dx = existing.transform.position[0] - prevReplacePos[0];
-        const dz = existing.transform.position[2] - prevReplacePos[2];
-        const newTopY = existing.transform.position[1] + existing.dimsM.h * existing.transform.scale[1];
-        const dy = newTopY - prevReplaceTopY;
-        for (const childId of supportedBeforeReplace) {
-          const child = next.objects[childId];
-          if (!child) continue;
-          child.transform.position = clampChildXZ(
-            child,
-            child.transform.position[0] + dx,
-            child.transform.position[1] + dy,
-            child.transform.position[2] + dz,
-            next.room.dimsM,
-          );
+        if (supportedBeforeReplace.length > 0 && isFloorSupportingReplacement(existing)) {
+          const dx = existing.transform.position[0] - prevReplacePos[0];
+          const dz = existing.transform.position[2] - prevReplacePos[2];
+          const newTopY = existing.transform.position[1] + existing.dimsM.h * existing.transform.scale[1];
+          const dy = newTopY - prevReplaceTopY;
+          for (const childId of supportedBeforeReplace) {
+            const child = next.objects[childId];
+            if (!child) continue;
+            child.transform.position = clampChildXZ(
+              child,
+              child.transform.position[0] + dx,
+              child.transform.position[1] + dy,
+              child.transform.position[2] + dz,
+              next.room.dimsM,
+              next.room.customPolygon,
+            );
+          }
         }
         return {
           ok: true,
@@ -684,11 +711,15 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         }
       }
 
+      const isCrossCategory = existing.category !== resolvedCat.category;
       existing.catalogId = resolvedCat.id;
       existing.label = cmd.label ?? resolvedCat.name;
       existing.category = resolvedCat.category;
       existing.anchor = resolvedCat.anchor;
       existing.dimsM = { ...resolvedCat.dimsM };
+      if (isCrossCategory) {
+        existing.transform.scale = [1, 1, 1];
+      }
       existing.parts = mergedParts;
       existing.visible = true;
       existing.parametricSpec = undefined;
@@ -713,7 +744,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         false,
         next.room.customPolygon,
       );
-      {
+      if (supportedBeforeReplace.length > 0 && isFloorSupportingReplacement(existing)) {
         const dx = existing.transform.position[0] - prevReplacePos[0];
         const dz = existing.transform.position[2] - prevReplacePos[2];
         const newTopY = existing.transform.position[1] + existing.dimsM.h * existing.transform.scale[1];
@@ -727,6 +758,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             child.transform.position[1] + dy,
             child.transform.position[2] + dz,
             next.room.dimsM,
+            next.room.customPolygon,
           );
         }
       }
@@ -784,6 +816,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             child.transform.position[1] + dy,
             child.transform.position[2] + dz,
             next.room.dimsM,
+            next.room.customPolygon,
           );
         }
       }
@@ -839,6 +872,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             child.transform.position[1],
             nz,
             next.room.dimsM,
+            next.room.customPolygon,
           );
           child.transform.rotationY += dTheta;
         }
@@ -924,6 +958,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             child.transform.position[1] + dy,
             worldZ,
             next.room.dimsM,
+            next.room.customPolygon,
           );
         }
       }
@@ -1176,6 +1211,21 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         depthM: activeRoom.depthM,
         heightM: activeRoom.heightM,
       };
+      delete next.room.customPolygon;
+      {
+        const fpTpl = getFloorPlanTemplateById(plan.templateId);
+        const exactTplRoom = fpTpl?.rooms.find((r) => r.roomId === activeRoom.id);
+        next.room.openings = exactTplRoom
+          ? getOpeningsForTemplateRoom(fpTpl!, exactTplRoom.roomId)
+          : tmpl.defaultOpeningsByRoom?.[activeRoom.id]
+            ? tmpl.defaultOpeningsByRoom[activeRoom.id]!.map((o) => ({ ...o }))
+            : buildDefaultOpeningsForRoom(
+                activeRoom.id,
+                activeRoom.kind,
+                activeRoom.widthM,
+                activeRoom.depthM,
+              );
+      }
       return {
         ok: true,
         nextDoc: next,
@@ -1206,6 +1256,19 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         depthM: targetRoom.depthM,
         heightM: targetRoom.heightM,
       };
+      delete next.room.customPolygon;
+      {
+        const fpTpl = getFloorPlanTemplateById(next.floorPlan.templateId);
+        const exactTplRoom = fpTpl?.rooms.find((r) => r.roomId === targetRoom.id);
+        next.room.openings = exactTplRoom
+          ? getOpeningsForTemplateRoom(fpTpl!, exactTplRoom.roomId)
+          : buildDefaultOpeningsForRoom(
+              targetRoom.id,
+              targetRoom.kind,
+              targetRoom.widthM,
+              targetRoom.depthM,
+            );
+      }
       return {
         ok: true,
         nextDoc: next,
@@ -1262,23 +1325,31 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             const targetZ = isNorth ? -newHalfD + wallInset : newHalfD - wallInset;
             const halfSpan = (obj.dimsM.w * obj.transform.scale[0]) / 2 + 0.06;
             const clampedX = Math.max(-newHalfW + halfSpan, Math.min(newHalfW - halfSpan, ox * ratioX));
-            const clampedY = Math.max(0.2, Math.min(next.room.dimsM.heightM - 0.25, oy));
+            const clampedY =
+              obj.category === "curtain"
+                ? 0
+                : Math.max(0.2, Math.min(next.room.dimsM.heightM - 0.25, oy));
             obj.transform.position = [
               Math.round(clampedX * 1000) / 1000,
               Math.round(clampedY * 1000) / 1000,
               Math.round(targetZ * 1000) / 1000,
             ];
+            obj.transform.rotationY = isNorth ? 0 : Math.PI;
           } else {
             const isWest = ox <= 0;
             const targetX = isWest ? -newHalfW + wallInset : newHalfW - wallInset;
             const halfSpan = (obj.dimsM.w * obj.transform.scale[0]) / 2 + 0.06;
             const clampedZ = Math.max(-newHalfD + halfSpan, Math.min(newHalfD - halfSpan, oz * ratioZ));
-            const clampedY = Math.max(0.2, Math.min(next.room.dimsM.heightM - 0.25, oy));
+            const clampedY =
+              obj.category === "curtain"
+                ? 0
+                : Math.max(0.2, Math.min(next.room.dimsM.heightM - 0.25, oy));
             obj.transform.position = [
               Math.round(targetX * 1000) / 1000,
               Math.round(clampedY * 1000) / 1000,
               Math.round(clampedZ * 1000) / 1000,
             ];
+            obj.transform.rotationY = isWest ? Math.PI / 2 : -Math.PI / 2;
           }
         } else {
           const scaledPos: [number, number, number] = [
@@ -1297,10 +1368,17 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           opening.wall === "north" || opening.wall === "south"
             ? next.room.dimsM.widthM
             : next.room.dimsM.depthM;
+        opening.widthM =
+          Math.round(Math.min(opening.widthM, Math.max(0.6, wallSpan - 0.36)) * 1000) / 1000;
         const maxOffset = Math.max(0, wallSpan / 2 - opening.widthM / 2 - 0.15);
         opening.offsetM =
           Math.round(Math.max(-maxOffset, Math.min(maxOffset, opening.offsetM * (opening.wall === "north" || opening.wall === "south" ? ratioX : ratioZ))) * 1000) /
           1000;
+        if (opening.sillHeightM + opening.heightM > next.room.dimsM.heightM - 0.1) {
+          opening.heightM =
+            Math.round(Math.max(0.8, next.room.dimsM.heightM - opening.sillHeightM - 0.15) * 1000) /
+            1000;
+        }
       }
 
       return {

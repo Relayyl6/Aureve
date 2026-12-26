@@ -90,6 +90,14 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
+const MAX_TEXTURE_CACHE_SIZE = 72;
+const MAX_AO_GEO_CACHE_SIZE = 32;
+const PERMANENT_TEXTURE_PREFIXES = ["ao:", "light:", "botanical:", "decal:"];
+
+function quantizeRepeat(value: number): number {
+  return Math.max(0.5, Math.round(value * 2) / 2);
+}
+
 const textureCache = new Map<string, THREE.CanvasTexture>();
 const texturePbrOrigin = new WeakMap<
   THREE.Texture,
@@ -97,6 +105,26 @@ const texturePbrOrigin = new WeakMap<
 >();
 const roundedBoxGeometryCache = new Map<string, THREE.BufferGeometry>();
 const aoPlaneGeometryCache = new Map<string, THREE.PlaneGeometry>();
+
+function isPermanentTextureKey(key: string): boolean {
+  return PERMANENT_TEXTURE_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+function touchTextureCache(key: string, texture: THREE.CanvasTexture): THREE.CanvasTexture {
+  textureCache.delete(key);
+  textureCache.set(key, texture);
+  return texture;
+}
+
+function evictTextureCacheIfNeeded(): void {
+  if (textureCache.size <= MAX_TEXTURE_CACHE_SIZE) return;
+  for (const [key, tex] of textureCache.entries()) {
+    if (textureCache.size <= MAX_TEXTURE_CACHE_SIZE) break;
+    if (isPermanentTextureKey(key)) continue;
+    textureCache.delete(key);
+    tex.dispose();
+  }
+}
 
 function createCanvas(width: number, height: number): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
@@ -135,7 +163,7 @@ function getOrCreateTexture(
   options?: { isColor?: boolean; clamp?: boolean; channel?: number },
 ): THREE.CanvasTexture | null {
   const existing = textureCache.get(cacheKey);
-  if (existing) return existing;
+  if (existing) return touchTextureCache(cacheKey, existing);
 
   const canvas = createCanvas(width, height);
   if (!canvas) return null;
@@ -152,6 +180,7 @@ function getOrCreateTexture(
     options?.channel ?? 0,
   );
   textureCache.set(cacheKey, texture);
+  evictTextureCacheIfNeeded();
   return texture;
 }
 
@@ -159,8 +188,10 @@ function getOrCreateTexture(
  * Warm oak plank and wood-grain architectural flooring / millwork texture.
  */
 export function oakWoodTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture | null {
-  const key = `oak:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 512, 512, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `oak:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 512, 512, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(104729);
     ctx.fillStyle = "#C9A87E";
     ctx.fillRect(0, 0, w, h);
@@ -236,8 +267,10 @@ export function oakWoodTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture | 
  * Subtle Venetian limewash / mineral plaster wall texture.
  */
 export function plasterTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | null {
-  const key = `plaster:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 512, 512, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `plaster:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 512, 512, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(208313);
     ctx.fillStyle = "#EAE4DA";
     ctx.fillRect(0, 0, w, h);
@@ -275,8 +308,10 @@ export function plasterTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | 
  * Subtle veined architectural marble / stone texture.
  */
 export function marbleTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | null {
-  const key = `marble:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 512, 512, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `marble:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 512, 512, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(319993);
     ctx.fillStyle = "#ECE7DF";
     ctx.fillRect(0, 0, w, h);
@@ -319,8 +354,10 @@ export function marbleTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | n
  * Subtle bouclé / woven textile rug & upholstery texture.
  */
 export function wovenRugTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture | null {
-  const key = `rug:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `rug:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 256, 256, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(442117);
     ctx.fillStyle = "#E6DEC9";
     ctx.fillRect(0, 0, w, h);
@@ -356,8 +393,10 @@ export function wovenRugTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture |
  * Vertical architectural fluting / ribbed timber & plaster panel texture.
  */
 export function flutedPanelTexture(repeatX = 6, repeatY = 1): THREE.CanvasTexture | null {
-  const key = `fluted:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `fluted:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 256, 256, rx, ry, (ctx, w, h) => {
     const flutes = 16;
     const fluteW = w / flutes;
 
@@ -379,8 +418,10 @@ export function flutedPanelTexture(repeatX = 6, repeatY = 1): THREE.CanvasTextur
  * Tactile woven ivory/cream bouclé nubby yarn-loop texture for luxury upholstery.
  */
 export function boucleTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture | null {
-  const key = `boucle:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `boucle:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 256, 256, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(556091);
     ctx.fillStyle = "#ECE6DC";
     ctx.fillRect(0, 0, w, h);
@@ -422,8 +463,10 @@ export function boucleTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture | n
  * Warm honed vein-cut travertine porous limestone texture for plinths & feature walls.
  */
 export function travertineTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | null {
-  const key = `travertine:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 512, 512, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `travertine:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 512, 512, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(673909);
     ctx.fillStyle = "#E5DAC8";
     ctx.fillRect(0, 0, w, h);
@@ -474,8 +517,10 @@ export function travertineTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture
  * Subtle brushed brass / satin bronze directional grain texture.
  */
 export function brushedMetalTexture(repeatX = 2, repeatY = 2): THREE.CanvasTexture | null {
-  const key = `brushedMetal:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `brushedMetal:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 256, 256, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(789123);
     const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
     baseGrad.addColorStop(0, "#D8C8AA");
@@ -503,8 +548,10 @@ export function brushedMetalTexture(repeatX = 2, repeatY = 2): THREE.CanvasTextu
  * Supple full-grain aniline/saddle leather texture with subtle organic pebble grain.
  */
 export function leatherTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture | null {
-  const key = `leather:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
-  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `leather:${rx.toFixed(1)}:${ry.toFixed(1)}`;
+  return getOrCreateTexture(key, 256, 256, rx, ry, (ctx, w, h) => {
     const rand = createSeededRandom(889417);
     ctx.fillStyle = "#D4C6B4";
     ctx.fillRect(0, 0, w, h);
@@ -548,15 +595,17 @@ function getProceduralBumpMap(
   repeatX: number,
   repeatY: number,
 ): THREE.CanvasTexture | null {
-  const key = `bump:${kind}:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `bump:${kind}:${rx.toFixed(1)}:${ry.toFixed(1)}`;
   const size = kind === "oak" || kind === "plaster" || kind === "marble" || kind === "travertine" ? 512 : 256;
 
   return getOrCreateTexture(
     key,
     size,
     size,
-    repeatX,
-    repeatY,
+    rx,
+    ry,
     (ctx, w, h) => {
       const rand = createSeededRandom(kind.length * 9137 + 4409);
       ctx.fillStyle = "rgb(142,142,142)";
@@ -720,15 +769,17 @@ function getProceduralRoughnessMap(
   repeatX: number,
   repeatY: number,
 ): THREE.CanvasTexture | null {
-  const key = `rough:${kind}:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
+  const key = `rough:${kind}:${rx.toFixed(1)}:${ry.toFixed(1)}`;
   const size = kind === "oak" || kind === "plaster" || kind === "marble" || kind === "travertine" ? 512 : 256;
 
   return getOrCreateTexture(
     key,
     size,
     size,
-    repeatX,
-    repeatY,
+    rx,
+    ry,
     (ctx, w, h) => {
       const rand = createSeededRandom(kind.length * 6151 + 7919);
 
@@ -875,10 +926,12 @@ export function getProceduralPbrMaps(
   repeatX = 2,
   repeatY = 2,
 ): ProceduralPbrMaps {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
   return {
-    map: getProceduralTexture(kind, repeatX, repeatY),
-    bumpMap: getProceduralBumpMap(kind, repeatX, repeatY),
-    roughnessMap: getProceduralRoughnessMap(kind, repeatX, repeatY),
+    map: getProceduralTexture(kind, rx, ry),
+    bumpMap: getProceduralBumpMap(kind, rx, ry),
+    roughnessMap: getProceduralRoughnessMap(kind, rx, ry),
     bumpScale: BUMP_SCALE_BY_KIND[kind],
   };
 }
@@ -889,7 +942,11 @@ export function getProceduralPbrMaps(
 export function createAoPlaneGeometry(w: number, h: number): THREE.PlaneGeometry {
   const key = `aoPlane:${w.toFixed(3)}:${h.toFixed(3)}`;
   const cached = aoPlaneGeometryCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    aoPlaneGeometryCache.delete(key);
+    aoPlaneGeometryCache.set(key, cached);
+    return cached;
+  }
 
   const geo = new THREE.PlaneGeometry(w, h);
   const uv = geo.getAttribute("uv");
@@ -897,6 +954,13 @@ export function createAoPlaneGeometry(w: number, h: number): THREE.PlaneGeometry
     geo.setAttribute("uv1", uv.clone());
   }
   aoPlaneGeometryCache.set(key, geo);
+  while (aoPlaneGeometryCache.size > MAX_AO_GEO_CACHE_SIZE) {
+    const oldestKey = aoPlaneGeometryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestGeo = aoPlaneGeometryCache.get(oldestKey);
+    aoPlaneGeometryCache.delete(oldestKey);
+    oldestGeo?.dispose();
+  }
   return geo;
 }
 
@@ -1307,38 +1371,40 @@ export function getProceduralTexture(
   repeatX = 2,
   repeatY = 2,
 ): THREE.CanvasTexture | null {
+  const rx = quantizeRepeat(repeatX);
+  const ry = quantizeRepeat(repeatY);
   let tex: THREE.CanvasTexture | null = null;
   switch (kind) {
     case "oak":
-      tex = oakWoodTexture(repeatX, repeatY);
+      tex = oakWoodTexture(rx, ry);
       break;
     case "plaster":
-      tex = plasterTexture(repeatX, repeatY);
+      tex = plasterTexture(rx, ry);
       break;
     case "marble":
-      tex = marbleTexture(repeatX, repeatY);
+      tex = marbleTexture(rx, ry);
       break;
     case "rug":
-      tex = wovenRugTexture(repeatX, repeatY);
+      tex = wovenRugTexture(rx, ry);
       break;
     case "fluted":
-      tex = flutedPanelTexture(repeatX, repeatY);
+      tex = flutedPanelTexture(rx, ry);
       break;
     case "boucle":
-      tex = boucleTexture(repeatX, repeatY);
+      tex = boucleTexture(rx, ry);
       break;
     case "travertine":
-      tex = travertineTexture(repeatX, repeatY);
+      tex = travertineTexture(rx, ry);
       break;
     case "brushedMetal":
-      tex = brushedMetalTexture(repeatX, repeatY);
+      tex = brushedMetalTexture(rx, ry);
       break;
     case "leather":
-      tex = leatherTexture(repeatX, repeatY);
+      tex = leatherTexture(rx, ry);
       break;
   }
   if (tex && !texturePbrOrigin.has(tex)) {
-    texturePbrOrigin.set(tex, { kind, repeatX, repeatY });
+    texturePbrOrigin.set(tex, { kind, repeatX: rx, repeatY: ry });
   }
   return tex;
 }

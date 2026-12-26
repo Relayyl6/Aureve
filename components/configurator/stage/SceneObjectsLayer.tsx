@@ -4291,29 +4291,28 @@ export function SceneObjectsLayer({
     }
   }, [doc, visibleObjects, invalidate]);
 
+  const polyOpeningPlacements = useMemo<Map<string, OpeningPolygonPlacement> | null>(() => {
+    if (!doc.room.customPolygon || doc.room.customPolygon.length < 3) return null;
+    return resolveOpeningPolygonPlacements(
+      doc.room.openings,
+      doc.room.customPolygon,
+      doc.room.dimsM,
+    );
+  }, [doc.room.customPolygon, doc.room.openings, doc.room.dimsM]);
+
   return (
     <group ref={layerGroupRef} name="scene_objects_layer">
       {/* Architectural Door, Window & Archway Openings (aligned to real drawn polygon walls!) */}
-      {(() => {
-        const polyPlacements =
-          doc.room.customPolygon && doc.room.customPolygon.length >= 3
-            ? resolveOpeningPolygonPlacements(
-                doc.room.openings,
-                doc.room.customPolygon,
-                doc.room.dimsM,
-              )
-            : null;
-        return doc.room.openings.map((opening) => (
-          <RoomOpeningMesh
-            key={opening.id}
-            opening={opening}
-            roomDims={doc.room.dimsM}
-            polygonPlacement={polyPlacements?.get(opening.id)}
-            mood={mood}
-            lightingPreset={doc.lighting.preset}
-          />
-        ));
-      })()}
+      {doc.room.openings.map((opening) => (
+        <RoomOpeningMesh
+          key={opening.id}
+          opening={opening}
+          roomDims={doc.room.dimsM}
+          polygonPlacement={polyOpeningPlacements?.get(opening.id)}
+          mood={mood}
+          lightingPreset={doc.lighting.preset}
+        />
+      ))}
 
       {/* All Visible Scene Objects */}
       {visibleObjects.map((obj): ReactNode => {

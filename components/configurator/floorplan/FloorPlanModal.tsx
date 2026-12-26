@@ -40,7 +40,11 @@ import type {
   SceneObject,
   WallSide,
 } from "@/lib/scene/schema";
-import { runSpatialFitCheck } from "@/lib/scene/spatial";
+import {
+  resolveOpeningPolygonPlacements,
+  runSpatialFitCheck,
+  type OpeningPolygonPlacement,
+} from "@/lib/scene/spatial";
 import { getGlobalSceneStore } from "@/lib/scene/store";
 
 export type FloorPlanModalProps = {
@@ -115,6 +119,7 @@ function BlueprintOpening({
   roomZ,
   roomW,
   roomD,
+  polygonPlacement,
   isActiveRoom,
   isSelected,
   isDark,
@@ -125,6 +130,7 @@ function BlueprintOpening({
   roomZ: number;
   roomW: number;
   roomD: number;
+  polygonPlacement?: OpeningPolygonPlacement;
   isActiveRoom: boolean;
   isSelected: boolean;
   isDark: boolean;
@@ -134,22 +140,107 @@ function BlueprintOpening({
   const ry = roomZ * SVG_SCALE;
   const rw = roomW * SVG_SCALE;
   const rd = roomD * SVG_SCALE;
-  const spanPx = opening.widthM * SVG_SCALE;
+  const spanPx = (polygonPlacement ? polygonPlacement.fitWidthM : opening.widthM) * SVG_SCALE;
   const halfSpan = spanPx / 2;
   const offsetPx = opening.offsetM * SVG_SCALE;
-  const swingPx = (opening.swingDepthM > 0 ? opening.swingDepthM : opening.widthM) * SVG_SCALE;
+  const swingPx = (opening.swingDepthM > 0 ? opening.swingDepthM : (polygonPlacement ? polygonPlacement.fitWidthM : opening.widthM)) * SVG_SCALE;
 
   const isHorizontal = opening.wall === "north" || opening.wall === "south";
-  const cx = isHorizontal
-    ? rx + rw / 2 + offsetPx
-    : opening.wall === "east"
-      ? rx + rw
-      : rx;
-  const cy = !isHorizontal
-    ? ry + rd / 2 + offsetPx
-    : opening.wall === "south"
-      ? ry + rd
-      : ry;
+  let cx: number;
+  let cy: number;
+  let nx = 0;
+  let nz = 1;
+  let tx = 1;
+  let tz = 0;
+  let x1: number;
+  let y1: number;
+  let x2: number;
+  let y2: number;
+  let leafX2: number;
+  let leafY2: number;
+  let arcPath = "";
+
+  if (polygonPlacement) {
+    cx = (roomX + roomW / 2 + polygonPlacement.xM) * SVG_SCALE;
+    cy = (roomZ + roomD / 2 + polygonPlacement.zM) * SVG_SCALE;
+    nx = polygonPlacement.nx;
+    nz = polygonPlacement.nz;
+    tx = -nz;
+    tz = nx;
+    x1 = cx - tx * halfSpan;
+    y1 = cy - tz * halfSpan;
+    x2 = cx + tx * halfSpan;
+    y2 = cy + tz * halfSpan;
+    leafX2 = x1;
+    leafY2 = y1;
+    if (opening.kind === "door") {
+      const r = Math.min(spanPx, swingPx);
+      leafX2 = x1 + nx * r;
+      leafY2 = y1 + nz * r;
+      const closedX = x1 + tx * r;
+      const closedY = y1 + tz * r;
+      const sweepFlag = nx * tz - nz * tx > 0 ? 1 : 0;
+      arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 ${sweepFlag} ${closedX} ${closedY}`;
+    }
+  } else {
+    cx = isHorizontal
+      ? rx + rw / 2 + offsetPx
+      : opening.wall === "east"
+        ? rx + rw
+        : rx;
+    cy = !isHorizontal
+      ? ry + rd / 2 + offsetPx
+      : opening.wall === "south"
+        ? ry + rd
+        : ry;
+    if (opening.wall === "north") {
+      nx = 0;
+      nz = 1;
+      tx = 1;
+      tz = 0;
+    } else if (opening.wall === "south") {
+      nx = 0;
+      nz = -1;
+      tx = 1;
+      tz = 0;
+    } else if (opening.wall === "east") {
+      nx = -1;
+      nz = 0;
+      tx = 0;
+      tz = 1;
+    } else {
+      nx = 1;
+      nz = 0;
+      tx = 0;
+      tz = 1;
+    }
+    x1 = isHorizontal ? cx - halfSpan : cx;
+    y1 = isHorizontal ? cy : cy - halfSpan;
+    x2 = isHorizontal ? cx + halfSpan : cx;
+    y2 = isHorizontal ? cy : cy + halfSpan;
+    leafX2 = x1;
+    leafY2 = y1;
+    if (opening.kind === "door") {
+      const r = Math.min(spanPx, swingPx);
+      if (opening.wall === "north") {
+        leafX2 = x1;
+        leafY2 = y1 + r;
+        arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 0 ${x1 + r} ${y1}`;
+      } else if (opening.wall === "south") {
+        leafX2 = x1;
+        leafY2 = y1 - r;
+        arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 1 ${x1 + r} ${y1}`;
+      } else if (opening.wall === "east") {
+        leafX2 = x1 - r;
+        leafY2 = y1;
+        arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 0 ${x1} ${y1 + r}`;
+      } else {
+        leafX2 = x1 + r;
+        leafY2 = y1;
+        arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 1 ${x1} ${y1 + r}`;
+      }
+    }
+  }
 
   const wallClearStroke = isDark ? "var(--burgundy-950)" : "var(--ivory-50)";
   const accentStroke = isSelected
@@ -175,37 +266,6 @@ function BlueprintOpening({
       : isDark
         ? "rgba(250,247,242,0.45)"
         : "rgba(138,106,42,0.55)";
-
-  // Wall opening gap coordinates
-  const x1 = isHorizontal ? cx - halfSpan : cx;
-  const y1 = isHorizontal ? cy : cy - halfSpan;
-  const x2 = isHorizontal ? cx + halfSpan : cx;
-  const y2 = isHorizontal ? cy : cy + halfSpan;
-
-  // Door leaf & quarter-circle swing arc pointing inward into the room
-  let leafX2 = x1;
-  let leafY2 = y1;
-  let arcPath = "";
-  if (opening.kind === "door") {
-    const r = Math.min(spanPx, swingPx);
-    if (opening.wall === "north") {
-      leafX2 = x1;
-      leafY2 = y1 + r;
-      arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 0 ${x1 + r} ${y1}`;
-    } else if (opening.wall === "south") {
-      leafX2 = x1;
-      leafY2 = y1 - r;
-      arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 1 ${x1 + r} ${y1}`;
-    } else if (opening.wall === "east") {
-      leafX2 = x1 - r;
-      leafY2 = y1;
-      arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 0 ${x1} ${y1 + r}`;
-    } else {
-      leafX2 = x1 + r;
-      leafY2 = y1;
-      arcPath = `M ${leafX2} ${leafY2} A ${r} ${r} 0 0 1 ${x1} ${y1 + r}`;
-    }
-  }
 
   return (
     <g
@@ -247,18 +307,18 @@ function BlueprintOpening({
       {opening.kind === "window" ? (
         <>
           <line
-            x1={isHorizontal ? x1 : x1 - 4}
-            y1={isHorizontal ? y1 - 4 : y1}
-            x2={isHorizontal ? x2 : x2 - 4}
-            y2={isHorizontal ? y2 - 4 : y2}
+            x1={x1 - nx * 4}
+            y1={y1 - nz * 4}
+            x2={x2 - nx * 4}
+            y2={y2 - nz * 4}
             stroke={windowGlassStroke}
             strokeWidth={2.5}
           />
           <line
-            x1={isHorizontal ? x1 : x1 + 4}
-            y1={isHorizontal ? y1 + 4 : y1}
-            x2={isHorizontal ? x2 : x2 + 4}
-            y2={isHorizontal ? y2 + 4 : y2}
+            x1={x1 + nx * 4}
+            y1={y1 + nz * 4}
+            x2={x2 + nx * 4}
+            y2={y2 + nz * 4}
             stroke={windowGlassStroke}
             strokeWidth={2.5}
           />
@@ -604,6 +664,15 @@ export function FloorPlanModal({
     () => Math.round(liveRooms.reduce((sum, r) => sum + r.widthM * r.depthM, 0)),
     [liveRooms],
   );
+
+  const activeOpeningPolygonPlacements = useMemo<Map<string, OpeningPolygonPlacement> | null>(() => {
+    if (!doc.room.customPolygon || doc.room.customPolygon.length < 3) return null;
+    return resolveOpeningPolygonPlacements(
+      doc.room.openings,
+      doc.room.customPolygon,
+      doc.room.dimsM,
+    );
+  }, [doc.room.customPolygon, doc.room.openings, doc.room.dimsM]);
 
   const fitWarnings = useMemo(() => runSpatialFitCheck(doc), [doc]);
   const primaryFitNote = useMemo(
@@ -1057,8 +1126,15 @@ export function FloorPlanModal({
                       const scaleX = widthM / rawW;
                       const scaleZ = depthM / rawD;
 
+                      const polyArea = Math.abs(
+                        pts.reduce((acc, p, idx) => {
+                          const next = pts[(idx + 1) % pts.length]!;
+                          return acc + (p.xM * next.yM - next.xM * p.yM);
+                        }, 0) * 0.5,
+                      );
                       const isAxisAlignedRect =
                         pts.length === 4 &&
+                        polyArea > 0.5 &&
                         pts.every((p, idx) => {
                           const next = pts[(idx + 1) % pts.length]!;
                           return (
@@ -1254,8 +1330,9 @@ export function FloorPlanModal({
                         />
                         )}
 
-                        {/* Subtle inner architectural wall double-line on active room */}
-                        {isActive ? (
+                        {/* Subtle inner architectural wall double-line on active room (suppressed for custom polygons) */}
+                        {isActive &&
+                        !(doc.room.customPolygon && doc.room.customPolygon.length >= 3) ? (
                           <rect
                             x={rx + 6}
                             y={ry + 6}
@@ -1290,6 +1367,11 @@ export function FloorPlanModal({
                             roomZ={room.zM}
                             roomW={room.widthM}
                             roomD={room.depthM}
+                            polygonPlacement={
+                              isActive
+                                ? activeOpeningPolygonPlacements?.get(opening.id)
+                                : undefined
+                            }
                             isActiveRoom={isActive}
                             isSelected={isActive && opening.id === selectedOpeningEntry?.opening.id}
                             isDark={isDark}

@@ -1663,6 +1663,7 @@ export function buildSceneDocument(
   roomType: PresetRoomType,
   themeId: string,
   templateId?: string,
+  targetRoomId?: string,
 ): SceneDocument {
   const normalizedKind: RoomKind = roomType === "study" ? "office" : roomType;
   const normalizedTheme = themeId.trim().toLowerCase();
@@ -1672,8 +1673,9 @@ export function buildSceneDocument(
     (templateId ? getFloorPlanTemplateById(templateId) : undefined) ??
     houseTemplates[0]!;
 
-  // Find the matching room in the floor plan template, or adapt dimensions for the requested roomType
+  // Find the matching room in the floor plan template (preferring exact targetRoomId), or adapt dimensions
   const matchingPlanRoom =
+    (targetRoomId ? template.rooms.find((r) => r.roomId === targetRoomId) : undefined) ??
     template.rooms.find((r) => r.roomType === normalizedKind) ??
     (normalizedKind === "living"
       ? template.rooms.find((r) => r.roomType === "parlour")

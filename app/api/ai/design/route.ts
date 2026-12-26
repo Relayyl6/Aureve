@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import {
   convertToModelMessages,
   createUIMessageStream,
@@ -7,6 +8,7 @@ import {
   tool,
   type UIMessage,
 } from "ai";
+import { isPrivateOrLoopbackHost, validateImageReferenceSrc } from "@/lib/ai/attachments";
 import { GALLERY_PREFERENCE_THEMES } from "@/lib/gallery/theme-collections";
 import {
   getAiKeyDiagnostics,
@@ -122,6 +124,34 @@ function buildSystemPrompt(
     ? `${scene.roomDimsM.widthM.toFixed(2)}m × ${scene.roomDimsM.depthM.toFixed(2)}m × ${scene.roomDimsM.heightM.toFixed(2)}m ceiling (floor bounds X∈[${(-scene.roomDimsM.widthM / 2).toFixed(2)}, ${(scene.roomDimsM.widthM / 2).toFixed(2)}], Z∈[${(-scene.roomDimsM.depthM / 2).toFixed(2)}, ${(scene.roomDimsM.depthM / 2).toFixed(2)}])`
     : "standard proportions";
 
+  let polygonText = "";
+  if (scene.customPolygon && scene.customPolygon.length >= 3) {
+    const pts = scene.customPolygon;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let area2 = 0;
+    const wallDescriptions: string[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      minX = Math.min(minX, a.xM);
+      maxX = Math.max(maxX, a.xM);
+      minZ = Math.min(minZ, a.zM);
+      maxZ = Math.max(maxZ, a.zM);
+      area2 += a.xM * b.zM - b.xM * a.zM;
+      const segLen = Math.hypot(b.xM - a.xM, b.zM - a.zM);
+      wallDescriptions.push(
+        `Wall ${i + 1}: [${a.xM.toFixed(2)},${a.zM.toFixed(2)}] → [${b.xM.toFixed(2)},${b.zM.toFixed(2)}] (${segLen.toFixed(2)} m)`,
+      );
+    }
+    const areaSqm = Math.abs(area2) / 2;
+    polygonText =
+      `- Custom polygon room footprint (${pts.length} walls, ~${areaSqm.toFixed(1)} m², bounds X∈[${minX.toFixed(2)}, ${maxX.toFixed(2)}], Z∈[${minZ.toFixed(2)}, ${maxZ.toFixed(2)}]): ` +
+      `${wallDescriptions.join("; ")}. Keep ALL placed furniture strictly inside these polygon walls (not outside L-shaped/angled cutouts).`;
+  }
+
   const openingsLines =
     scene.openings && scene.openings.length > 0
       ? scene.openings
@@ -180,6 +210,7 @@ function buildSystemPrompt(
     "",
     "CURRENT ROOM STATE:",
     `- Room: ${scene.roomName} (id=${scene.roomId}, kind=${scene.roomKind ?? "living"}, house=${scene.houseType ?? "single-bedroom-parlour"}, ${dimsText})`,
+    ...(polygonText ? [polygonText] : []),
     `- Active theme: ${scene.themeId} | Mode: ${scene.mode} | Lighting: ${scene.lightingPreset ?? "daylight"}`,
     `- Selected object id: ${scene.selectedObjectId ?? "none"}`,
     `- Valid theme IDs: ${themeList}, bespoke`,
@@ -187,6 +218,98 @@ function buildSystemPrompt(
     `- Room openings (never block doors):\n${openingsLines}`,
     `- Visible objects in the room:\n${objectLines}`,
   ].join("\n");
+}
+
+const MAX_REMOTE_IMAGE_BYTES = 3_500_000;
+const MAX_IMAGE_REDIRECTS = 3;
+
+class SafeAttachmentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SafeAttachmentError";
+  }
+}
+
+async function assertSafeRemoteUrl(rawUrl: string): Promise<URL> {
+  const check = validateImageReferenceSrc(rawUrl);
+  if (!check.ok || check.kind !== "url") {
+    throw new SafeAttachmentError(
+      !check.ok ? check.reason : "Reference link must be a valid https:// image URL.",
+    );
+  }
+  const parsed = new URL(check.normalized);
+  if (parsed.protocol !== "https:") {
+    throw new SafeAttachmentError("Reference image links must use https://.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new SafeAttachmentError("Reference image links cannot include embedded credentials.");
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (isPrivateOrLoopbackHost(host)) {
+    throw new SafeAttachmentError("Local or private network links cannot be fetched.");
+  }
+
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new SafeAttachmentError("Could not resolve the reference image host.");
+  }
+  if (!resolved.length) {
+    throw new SafeAttachmentError("Could not resolve the reference image host.");
+  }
+  for (const record of resolved) {
+    if (isPrivateOrLoopbackHost(record.address)) {
+      throw new SafeAttachmentError("Local or private network links cannot be fetched.");
+    }
+  }
+  return parsed;
+}
+
+async function readStreamWithLimit(res: Response, maxBytes: number): Promise<Uint8Array> {
+  const contentLength = res.headers.get("content-length");
+  if (contentLength) {
+    const expected = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(expected) && expected > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new SafeAttachmentError("Reference image exceeds the 3.5 MB size limit.");
+    }
+  }
+
+  if (!res.body) {
+    throw new SafeAttachmentError("Reference image response was empty.");
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new SafeAttachmentError("Reference image exceeds the 3.5 MB size limit.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (total === 0) {
+    throw new SafeAttachmentError("Reference image response was empty.");
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
 }
 
 async function resolveAttachmentPart(att: AiAttachment): Promise<{
@@ -198,28 +321,54 @@ async function resolveAttachmentPart(att: AiAttachment): Promise<{
     return { type: "image", image: att.src };
   }
 
-  // Resolve remote HTTPS image into inline bytes server-side so multimodal vision
-  // works reliably with Gemini across CDNs (Unsplash, Pinterest, studio sites)
-  // without relying on upstream remote-URL fetching inside the model API.
-  const res = await fetch(att.src, {
-    method: "GET",
-    headers: { Accept: "image/*,*/*;q=0.8" },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) {
-    throw new Error(`Could not fetch reference image (${res.status}).`);
+  // Resolve remote HTTPS image into inline bytes server-side with manual redirect
+  // re-validation, DNS SSRF checks, and a strict streaming byte cap.
+  let currentUrl = att.src;
+  let finalRes: Response | null = null;
+
+  for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop++) {
+    const safeUrl = await assertSafeRemoteUrl(currentUrl);
+    const res = await fetch(safeUrl.toString(), {
+      method: "GET",
+      redirect: "manual",
+      headers: { Accept: "image/*,*/*;q=0.8" },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      if (hop === MAX_IMAGE_REDIRECTS) {
+        throw new SafeAttachmentError("Reference image link redirected too many times.");
+      }
+      const location = res.headers.get("location");
+      if (!location) {
+        throw new SafeAttachmentError("Reference image redirect was invalid.");
+      }
+      currentUrl = new URL(location, safeUrl).toString();
+      continue;
+    }
+
+    finalRes = res;
+    break;
   }
-  const contentType = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
+
+  if (!finalRes) {
+    throw new SafeAttachmentError("Could not fetch reference image.");
+  }
+  if (!finalRes.ok) {
+    await finalRes.body?.cancel().catch(() => {});
+    throw new SafeAttachmentError(`Could not fetch reference image (${finalRes.status}).`);
+  }
+  const contentType = finalRes.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || "";
   if (!contentType.startsWith("image/")) {
-    throw new Error("Reference link did not return an image.");
+    await finalRes.body?.cancel().catch(() => {});
+    throw new SafeAttachmentError("Reference link did not return an image.");
   }
-  const buf = await res.arrayBuffer();
-  if (buf.byteLength === 0 || buf.byteLength > 3_500_000) {
-    throw new Error("Reference image exceeds the 3.5 MB size limit.");
-  }
+
+  const bytes = await readStreamWithLimit(finalRes, MAX_REMOTE_IMAGE_BYTES);
   return {
     type: "image",
-    image: new Uint8Array(buf),
+    image: bytes,
     mediaType: contentType,
   };
 }
@@ -240,6 +389,17 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const parsedLen = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(parsedLen) && parsedLen > MAX_AI_PAYLOAD_BYTES) {
+      return Response.json(
+        { error: "payload_too_large", message: "Request body exceeds the size limit." },
+        { status: 413 },
+      );
+    }
+  }
+
   let rawText = "";
   try {
     rawText = await request.text();
@@ -247,10 +407,10 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: "invalid_body", message: "Could not read request body." }, { status: 400 });
   }
 
-  if (rawText.length === 0 || rawText.length > MAX_AI_PAYLOAD_BYTES) {
+  if (rawText.length === 0 || Buffer.byteLength(rawText, "utf8") > MAX_AI_PAYLOAD_BYTES) {
     return Response.json(
       { error: "payload_too_large", message: "Request body is empty or exceeds the size limit." },
-      { status: 400 },
+      { status: rawText.length === 0 ? 400 : 413 },
     );
   }
 
@@ -275,11 +435,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const modelChain = resolveAiModelChain();
   if (modelChain.length === 0) {
+    console.error("[ai/design] Service not configured", getAiKeyDiagnostics());
     return Response.json(
       {
         error: "ai_not_configured",
         message:
-          "Auréve Design Assistant needs a server API key (GOOGLE_GENERATIVE_AI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY) before it can respond.",
+          "Auréve Design Assistant is temporarily unavailable while our studio service is being configured. Please try again shortly.",
       },
       { status: 503 },
     );
@@ -410,7 +571,7 @@ export async function POST(request: Request): Promise<Response> {
     const stream = createUIMessageStream({
       execute: async ({ writer }) => {
         let sentStart = false;
-        let lastErrText = "Unable to reach the design model right now.";
+        const safeGenericError = "Unable to reach the design assistant right now. Please try again shortly.";
 
         for (let idx = 0; idx < modelChain.length; idx++) {
           const candidate = modelChain[idx]!;
@@ -437,6 +598,7 @@ export async function POST(request: Request): Promise<Response> {
               onError: ({ error }) => {
                 const msg = error instanceof Error ? error.message : String(error ?? "");
                 capturedPreOutputError = msg;
+                console.error(`[ai/design] Model error (${candidate.modelId}):`, msg);
                 if (msg.includes("quota") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("429")) {
                   markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
                 } else if (msg.includes("high demand") || msg.includes("503") || msg.includes("overloaded")) {
@@ -446,23 +608,23 @@ export async function POST(request: Request): Promise<Response> {
             });
 
             const uiStream = result.toUIMessageStream({
-              onError: () => capturedPreOutputError ?? "Temporary model unavailability.",
+              onError: () => safeGenericError,
             });
             for await (const chunk of uiStream) {
               if (chunk.type === "error" && !emittedMeaningful) {
-                lastErrText = capturedPreOutputError || chunk.errorText || lastErrText;
-                if (/api key not valid|api_key_invalid/i.test(lastErrText)) {
-                  const diag = getAiKeyDiagnostics();
+                const rawErr = capturedPreOutputError || chunk.errorText || "";
+                if (/api key not valid|api_key_invalid/i.test(rawErr)) {
+                  console.error("[ai/design] Invalid provider credential", getAiKeyDiagnostics());
                   writer.write({
                     type: "error",
-                    errorText: `API key not valid (env=${diag.envVar ?? "none"}, len=${diag.cleanedLength}, rawLen=${diag.rawLength}, prefixOk=${diag.looksValidPrefix}, noise=${diag.hadWrappingNoise}).`,
+                    errorText: "The Design Assistant is temporarily unavailable. Please try again later.",
                   });
                   return;
                 }
                 if (idx < modelChain.length - 1) {
-                  if (lastErrText.includes("429") || lastErrText.includes("quota")) {
+                  if (rawErr.includes("429") || rawErr.includes("quota")) {
                     markAiModelUnavailable(candidate.modelId, 30 * 60 * 1000);
-                  } else if (lastErrText.includes("503") || lastErrText.includes("demand")) {
+                  } else if (rawErr.includes("503") || rawErr.includes("demand")) {
                     markAiModelUnavailable(candidate.modelId, 3 * 60 * 1000);
                   }
                   hitPreOutputError = true;
@@ -480,6 +642,10 @@ export async function POST(request: Request): Promise<Response> {
               ) {
                 emittedMeaningful = true;
               }
+              if (chunk.type === "error") {
+                writer.write({ type: "error", errorText: safeGenericError });
+                continue;
+              }
               writer.write(chunk);
             }
 
@@ -487,23 +653,32 @@ export async function POST(request: Request): Promise<Response> {
               return;
             }
           } catch (err) {
-            lastErrText = err instanceof Error ? err.message : lastErrText;
+            console.error(`[ai/design] Stream exception (${candidate.modelId}):`, err);
             if (emittedMeaningful || idx === modelChain.length - 1) {
-              writer.write({ type: "error", errorText: lastErrText });
+              writer.write({ type: "error", errorText: safeGenericError });
               return;
             }
           }
         }
 
-        writer.write({ type: "error", errorText: lastErrText });
+        writer.write({ type: "error", errorText: safeGenericError });
       },
     });
 
     return createUIMessageStreamResponse({ stream });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Unable to reach the design model right now.";
+    if (err instanceof SafeAttachmentError) {
+      return Response.json(
+        { error: "invalid_attachment", message: err.message },
+        { status: 400 },
+      );
+    }
+    console.error("[ai/design] Request failed:", err);
     return Response.json(
-      { error: "ai_stream_error", message },
+      {
+        error: "ai_stream_error",
+        message: "Unable to reach the design assistant right now. Please try again shortly.",
+      },
       { status: 502 },
     );
   }

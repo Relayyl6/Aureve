@@ -171,6 +171,14 @@ export function buildSceneSummary(
     widthM: Math.round(op.widthM * 100) / 100,
   }));
 
+  const customPolygon =
+    doc.room.customPolygon && doc.room.customPolygon.length >= 3
+      ? doc.room.customPolygon.slice(0, 24).map((p) => ({
+          xM: Math.round(p.xM * 100) / 100,
+          zM: Math.round(p.zM * 100) / 100,
+        }))
+      : undefined;
+
   return {
     roomId: doc.room.id,
     roomName: doc.room.name,
@@ -180,6 +188,7 @@ export function buildSceneSummary(
     mode: doc.mode,
     lightingPreset: doc.lighting.preset,
     roomDimsM: { ...doc.room.dimsM },
+    ...(customPolygon ? { customPolygon } : {}),
     openings,
     selectedObjectId,
     objects,
@@ -735,7 +744,7 @@ export function mapAiToolCallToAction(
         return {
           ok: false,
           toolName,
-          error: "Invalid custom 3D object specification. Provide label, category, dimsM, and 1–24 parts.",
+          error: "Invalid custom 3D object specification. Provide label, category, dimsM, and 1–48 parts.",
         };
       }
       const d = parsed.data;

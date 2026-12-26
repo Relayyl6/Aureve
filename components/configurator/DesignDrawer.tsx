@@ -98,6 +98,11 @@ function subscribeStoredBespoke(cb: () => void) {
     window.removeEventListener(BESPOKE_EVENT, cb);
   };
 }
+import { readCustomFloorPlanSketch } from "@/lib/floorplan-sketch";
+import {
+  getGlobalSceneStore,
+  readStoredSceneDocument,
+} from "@/lib/scene/store";
 import {
   projectSceneDocumentToDesignState,
   type SceneDocument,
@@ -109,6 +114,7 @@ type DesignDrawerProps = {
   source?: "studio" | "header";
   sceneDoc?: SceneDocument;
   baselineSceneDoc?: SceneDocument;
+  readOnly?: boolean;
   onSelectObject?: (objectId: string) => void;
 };
 
@@ -447,6 +453,7 @@ export function DesignDrawer({
   source = "header",
   sceneDoc,
   baselineSceneDoc,
+  readOnly = false,
   onSelectObject,
 }: DesignDrawerProps) {
   const router = useRouter();
@@ -501,6 +508,7 @@ export function DesignDrawer({
   const [saveBusy, setSaveBusy] = useState(false);
   const [consultBusy, setConsultBusy] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
   const [specExpanded, setSpecExpanded] = useState(false);
   const [baselineExpanded, setBaselineExpanded] = useState(false);
   const [galleryExpanded, setGalleryExpanded] = useState(false);
@@ -866,24 +874,45 @@ export function DesignDrawer({
 
   const handleCaptureFullSweep = async () => {
     if (captureProgress.active) return;
-    await triggerFullRoomSweepCapture();
+    setActionError(null);
+    try {
+      await triggerFullRoomSweepCapture();
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not capture all room views. Please try again.",
+      );
+    }
   };
 
   const handleCaptureSingleAngle = async () => {
     if (snapBusy || captureProgress.active) return;
     setSnapBusy(true);
+    setActionError(null);
     try {
       await triggerSingleAngleCapture();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not capture this angle. Please try again.",
+      );
     } finally {
       setSnapBusy(false);
     }
   };
 
   const handleRemoveSnapshot = async (viewpointId: string) => {
-    if (lightboxId === viewpointId) {
-      setLightboxId(null);
+    setActionError(null);
+    try {
+      if (lightboxId === viewpointId) {
+        setLightboxId(null);
+      }
+      await removeRoomSnapshot(viewpointId);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Could not remove that captured view.",
+      );
     }
-    await removeRoomSnapshot(viewpointId);
   };
 
   const handleSpecRowClick = (row: SpecGroupRow) => {
@@ -912,6 +941,8 @@ export function DesignDrawer({
   const handleSaveToLine = async () => {
     if (saveBusy) return;
     setSaveBusy(true);
+    setActionError(null);
+    setSavedFeedback("");
     try {
       const latestSnapshots =
         snapshots.length > 0
@@ -921,6 +952,12 @@ export function DesignDrawer({
             : snapshots;
       persistCurrentDesign(latestSnapshots);
       setSavedFeedback("Saved to Design Line");
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not save your design right now. Please try again.",
+      );
     } finally {
       setSaveBusy(false);
     }
@@ -929,6 +966,7 @@ export function DesignDrawer({
   const handleRequestConsultation = async () => {
     if (consultBusy) return;
     setConsultBusy(true);
+    setActionError(null);
     try {
       const latestSnapshots =
         hasLiveCapturer && snapshots.length < 4
@@ -938,8 +976,14 @@ export function DesignDrawer({
       const { buildDeterministicRoomBrief, extractRoomBriefInputFromDoc } = await import(
         "@/lib/ai/room-brief"
       );
-      const briefInput = sceneDoc
-        ? extractRoomBriefInputFromDoc(sceneDoc, {
+      const effectiveDoc = sceneDoc ?? readStoredSceneDocument();
+      const sketch = readCustomFloorPlanSketch();
+      const fallbackDimsM = sketch
+        ? { widthM: sketch.widthM, depthM: sketch.depthM, heightM: sketch.heightM }
+        : { widthM: 5.4, depthM: 4.2, heightM: 2.9 };
+
+      const briefInput = effectiveDoc
+        ? extractRoomBriefInputFromDoc(effectiveDoc, {
             preferences,
             notes: briefNotes,
             snapshotCount: latestSnapshots.length,
@@ -952,7 +996,7 @@ export function DesignDrawer({
             themeName: activeTheme.name,
             mode: state.mode,
             lightingPreset: state.lighting.preset,
-            dimsM: { widthM: 5.4, depthM: 4.2, heightM: 2.9 },
+            dimsM: fallbackDimsM,
             surfaces: groupedZones.architectural.map((row) => ({
               id: row.focusTargetId,
               label: row.title,
@@ -992,15 +1036,27 @@ export function DesignDrawer({
           if (data.brief?.narrative) {
             generatedBrief = data.brief;
           }
+        } else {
+          setActionError(
+            "Prepared your studio specification brief (AI summary was temporarily unavailable).",
+          );
         }
       } catch {
-        // Keep deterministic Studio Spec brief
+        setActionError(
+          "Prepared your studio specification brief (AI summary could not be reached).",
+        );
       }
 
       saveBespokeRoomBrief(generatedBrief);
       persistCurrentDesign(latestSnapshots, generatedBrief);
       onClose();
       router.push("/contact?from=studio#consultation-form");
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Could not prepare your consultation brief. Please try again.",
+      );
     } finally {
       setConsultBusy(false);
     }
@@ -1523,26 +1579,36 @@ export function DesignDrawer({
                   </div>
                   <button
                     type="button"
+                    disabled={readOnly}
                     onClick={() => {
-                      setCustomArtUrl(null);
-                      if (sceneDoc) {
-                        const artEntry = Object.values(sceneDoc.objects).find(
-                          (o) => o.customArtUrl,
-                        );
-                        if (artEntry) {
-                          // Clear directly on store so frame updates live too
-                          void import("@/lib/scene/store").then(({ getGlobalSceneStore }) => {
-                            getGlobalSceneStore().getState().dispatch({
-                              type: "set_custom_art",
-                              objectId: artEntry.id,
+                      if (readOnly) return;
+                      setActionError(null);
+                      try {
+                        setCustomArtUrl(null);
+                        const storeState = getGlobalSceneStore().getState();
+                        const targetDoc = sceneDoc ?? storeState.doc;
+                        const matchingIds = Object.values(targetDoc.objects)
+                          .filter((o) => Boolean(o.customArtUrl))
+                          .map((o) => o.id);
+                        if (matchingIds.length > 0) {
+                          storeState.dispatchBatch(
+                            matchingIds.map((objectId) => ({
+                              type: "set_custom_art" as const,
+                              objectId,
                               imageUrl: null,
-                            });
-                          });
+                            })),
+                          );
                         }
+                      } catch (err) {
+                        setActionError(
+                          err instanceof Error
+                            ? err.message
+                            : "Could not remove the uploaded reference photo.",
+                        );
                       }
                     }}
                     aria-label="Remove uploaded reference photo"
-                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-mono text-[10px] uppercase transition-colors ${hairline} ${mutedText} hover:opacity-100`}
+                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-mono text-[10px] uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${hairline} ${mutedText} hover:opacity-100`}
                   >
                     <Trash2 size={11} aria-hidden="true" />
                     <span>Remove</span>
@@ -1555,6 +1621,26 @@ export function DesignDrawer({
 
         {/* Fixed Lanterns-Style Editorial Footer */}
         <div className={`shrink-0 space-y-2.5 border-t px-6 pt-4 pb-5 ${hairline} ${drawerBg}`}>
+          {actionError ? (
+            <div
+              role="alert"
+              className={`flex items-start justify-between gap-2 border px-3 py-2 text-[11px] leading-snug ${
+                isDark
+                  ? "border-red-400/40 bg-red-950/35 text-[#FFE4E6]"
+                  : "border-[#9B1C2E]/35 bg-[#9B1C2E]/10 text-[#9B1C2E]"
+              }`}
+            >
+              <span>{actionError}</span>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+                className="shrink-0 cursor-pointer opacity-80 hover:opacity-100"
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
           {savedFeedback ? (
             <div
               role="status"

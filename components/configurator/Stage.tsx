@@ -18,7 +18,11 @@ import { getTierRenderProfile, type DeviceTier } from "@/lib/configurator/tier";
 import { getRoomCameraBounds, getViewpointPose, type RoomCameraBounds } from "@/lib/configurator/camera";
 import { MATERIALS_BY_ID, type SurfaceId } from "@/lib/scene/catalog";
 import type { MaterialChoice, SceneDocument, SceneObject } from "@/lib/scene/schema";
-import { isPointInPolygon, type SpatialWarning } from "@/lib/scene/spatial";
+import {
+  clampFootprintInsidePolygon,
+  isPointInPolygon,
+  type SpatialWarning,
+} from "@/lib/scene/spatial";
 import {
   registerFullSweepCapturer,
   registerRoomSnapshotCapturer,
@@ -117,14 +121,24 @@ function clampSweepPose(
   pose: SweepCameraPose,
   bounds: RoomCameraBounds,
   allowHighTarget = false,
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>,
 ): SweepCameraPose {
-  const px = clampVal(pose.position[0], bounds.cameraX[0] + 0.08, bounds.cameraX[1] - 0.08);
+  let px = clampVal(pose.position[0], bounds.cameraX[0] + 0.08, bounds.cameraX[1] - 0.08);
   const py = clampVal(pose.position[1], bounds.cameraY[0] + 0.05, bounds.cameraY[1] - 0.05);
-  const pz = clampVal(pose.position[2], bounds.cameraZ[0] + 0.08, bounds.cameraZ[1] - 0.08);
+  let pz = clampVal(pose.position[2], bounds.cameraZ[0] + 0.08, bounds.cameraZ[1] - 0.08);
 
-  const tx = clampVal(pose.target[0], bounds.targetX[0], bounds.targetX[1]);
+  let tx = clampVal(pose.target[0], bounds.targetX[0], bounds.targetX[1]);
   const ty = clampVal(pose.target[1], bounds.targetY[0], allowHighTarget ? 2.45 : bounds.targetY[1]);
-  const tz = clampVal(pose.target[2], bounds.targetZ[0], bounds.targetZ[1]);
+  let tz = clampVal(pose.target[2], bounds.targetZ[0], bounds.targetZ[1]);
+
+  if (customPolygon && customPolygon.length >= 3) {
+    const clampedPos = clampFootprintInsidePolygon(px, pz, 0.06, 0.06, customPolygon, 0.24);
+    px = clampedPos.x;
+    pz = clampedPos.z;
+    const clampedTarget = clampFootprintInsidePolygon(tx, tz, 0.04, 0.04, customPolygon, 0.12);
+    tx = clampedTarget.x;
+    tz = clampedTarget.z;
+  }
 
   return {
     ...pose,
@@ -167,6 +181,7 @@ function getSweepBounds(
 function buildFullRoomSweepPoses(
   roomPack: RoomPack,
   roomDims?: { widthM: number; depthM: number; heightM: number },
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>,
 ): SweepCameraPose[] {
   const bounds = getSweepBounds(roomPack.id, roomDims);
   const poses: SweepCameraPose[] = [];
@@ -209,6 +224,8 @@ function buildFullRoomSweepPoses(
           fov: 54,
         },
         bounds,
+        false,
+        customPolygon,
       ),
     );
     if (poses.length >= 5) break;
@@ -229,6 +246,8 @@ function buildFullRoomSweepPoses(
           fov: 54,
         },
         bounds,
+        false,
+        customPolygon,
       ),
     );
   }
@@ -244,6 +263,8 @@ function buildFullRoomSweepPoses(
         fov: 58,
       },
       bounds,
+      false,
+      customPolygon,
     ),
   );
 
@@ -266,6 +287,8 @@ function buildFullRoomSweepPoses(
           fov: 56,
         },
         bounds,
+        false,
+        customPolygon,
       ),
     );
   }
@@ -299,6 +322,8 @@ function buildFullRoomSweepPoses(
           fov: 58,
         },
         bounds,
+        false,
+        customPolygon,
       ),
     );
   }
@@ -384,6 +409,7 @@ function buildFullRoomSweepPoses(
         },
         bounds,
         shot.allowHighTarget,
+        customPolygon,
       ),
     );
   }
@@ -433,6 +459,8 @@ function buildFullRoomSweepPoses(
           fov: 54,
         },
         bounds,
+        false,
+        customPolygon,
       ),
     );
   }
@@ -484,9 +512,11 @@ function drawCoverSnapshot(
 function MultiAngleSnapshotBridge({
   roomPack,
   roomDims,
+  customPolygon,
 }: {
   roomPack: RoomPack;
   roomDims?: { widthM: number; depthM: number; heightM: number };
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>;
 }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
@@ -495,6 +525,7 @@ function MultiAngleSnapshotBridge({
 
   const roomPackRef = useRef<RoomPack>(roomPack);
   const roomDimsRef = useRef(roomDims);
+  const customPolygonRef = useRef(customPolygon);
   const sweepInFlightRef = useRef<Promise<RoomSnapshot[]> | null>(null);
 
   useEffect(() => {
@@ -504,6 +535,10 @@ function MultiAngleSnapshotBridge({
   useEffect(() => {
     roomDimsRef.current = roomDims;
   }, [roomDims]);
+
+  useEffect(() => {
+    customPolygonRef.current = customPolygon;
+  }, [customPolygon]);
 
   useEffect(() => {
     const createOffscreenBuffer = () => {
@@ -574,7 +609,11 @@ function MultiAngleSnapshotBridge({
       if (!buffer) return [];
 
       const activePack = roomPackRef.current;
-      const keyPoses = buildFullRoomSweepPoses(activePack, roomDimsRef.current).slice(0, 4);
+      const keyPoses = buildFullRoomSweepPoses(
+        activePack,
+        roomDimsRef.current,
+        customPolygonRef.current,
+      ).slice(0, 4);
 
       const prevPosition = camera.position.clone();
       const prevQuaternion = camera.quaternion.clone();
@@ -623,7 +662,11 @@ function MultiAngleSnapshotBridge({
         if (!buffer) return [];
 
         const activePack = roomPackRef.current;
-        const poses = buildFullRoomSweepPoses(activePack, roomDimsRef.current);
+        const poses = buildFullRoomSweepPoses(
+          activePack,
+          roomDimsRef.current,
+          customPolygonRef.current,
+        );
         const total = poses.length;
 
         const prevPosition = camera.position.clone();
@@ -979,6 +1022,14 @@ function AdaptiveRoomShell({
       edges: rawEdges.map((e, idx) => ({ ...e, isFeature: idx === featureIdx })),
     };
   }, [depthM, doc.room.customPolygon, halfD, halfW, widthM]);
+
+  useEffect(() => {
+    if (!customShell) return;
+    return () => {
+      customShell.floorGeo.dispose();
+      customShell.ceilingGeo.dispose();
+    };
+  }, [customShell]);
 
   const windowOpenings = useMemo(
     () => doc.room.openings.filter((op) => op.kind === "window"),
@@ -1947,6 +1998,7 @@ export function Stage({
           orbitLockRef={orbitLockRef}
           roomDims={sceneDoc?.room.dimsM}
           openings={sceneDoc?.room.openings}
+          customPolygon={sceneDoc?.room.customPolygon}
           selectedObjectId={selectedObjectId}
           navMode={navMode}
           cameraActionSignal={cameraActionSignal}
@@ -1955,6 +2007,7 @@ export function Stage({
         <MultiAngleSnapshotBridge
           roomPack={room}
           roomDims={sceneDoc?.room.dimsM}
+          customPolygon={sceneDoc?.room.customPolygon}
         />
 
         <PerfGuard tier={tier} onTierDrop={onTierDrop} />

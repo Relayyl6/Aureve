@@ -907,7 +907,7 @@ export function reconcileRoomObjectsToPolygon(
     poly,
     doc.room.dimsM,
   );
-  let primaryWindow: { opening: RoomOpening; placement: OpeningPolygonPlacement } | null = null;
+  const windowPlacements: Array<{ opening: RoomOpening; placement: OpeningPolygonPlacement }> = [];
   for (const op of doc.room.openings) {
     const pl = openingPlacements.get(op.id);
     if (!pl) continue;
@@ -919,10 +919,11 @@ export function reconcileRoomObjectsToPolygon(
       heightM,
       op.id,
     );
-    if (op.kind === "window" && !primaryWindow) {
-      primaryWindow = { opening: op, placement: pl };
+    if (op.kind === "window") {
+      windowPlacements.push({ opening: op, placement: pl });
     }
   }
+  const isSameDims = Math.abs(ratioX - 1) < 0.005 && Math.abs(ratioZ - 1) < 0.005;
 
   for (const obj of wallObjs) {
     const [ox, oy, oz] = obj.transform.position;
@@ -941,17 +942,29 @@ export function reconcileRoomObjectsToPolygon(
     const yMin = isWindowTreat || obj.category === "window" ? 0 : Math.max(0.1, oy - objH / 2);
     const yMax = isWindowTreat || obj.category === "window" ? heightM : Math.min(heightM, oy + objH / 2);
 
-    // Pair ALL curtains, drapery, sheers & roller blinds strictly IN FRONT of the real window opening!
-    // Window glass sits at +0.028m, bronze frame at +0.074m, protruding sill at +0.145m ->
-    // placing treatments at +0.165m guarantees they NEVER appear behind the window glass!
-    if (isWindowTreat && primaryWindow) {
-      const { opening: winOp, placement: wp } = primaryWindow;
+    // Pair ALL curtains, drapery, sheers & roller blinds strictly IN FRONT of their nearest real window opening!
+    // Window glass sits at +0.028m, bronze frame at +0.074m, protruding sill reaches +0.1445m,
+    // and curtain voile sits at local -0.046m -> placing curtains at >= 0.195m clears both cleanly.
+    if (isWindowTreat && windowPlacements.length > 0) {
+      let nearestWindow = windowPlacements[0]!;
+      let bestWinDist = Infinity;
+      for (const candidate of windowPlacements) {
+        const d = Math.hypot(
+          rawTargetX - candidate.placement.xM,
+          rawTargetZ - candidate.placement.zM,
+        );
+        if (d < bestWinDist) {
+          bestWinDist = d;
+          nearestWindow = candidate;
+        }
+      }
+      const { opening: winOp, placement: wp } = nearestWindow;
       const em = edgeMeta[wp.edgeIdx]!;
       const ex = em.a.xM + em.tx * wp.sCenter;
       const ez = em.a.zM + em.tz * wp.sCenter;
       const forwardInset = isBlind
         ? Math.max(0.155, 0.14 + baseD / 2)
-        : Math.max(0.17, 0.155 + baseD / 2);
+        : Math.max(0.195, 0.155 + baseD / 2);
       const nextY = isBlind
         ? Math.round(winOp.sillHeightM * 1000) / 1000
         : 0;
@@ -972,9 +985,39 @@ export function reconcileRoomObjectsToPolygon(
       continue;
     }
 
+    // On repeated identical resize_room calls, keep already-valid wall objects untouched to prevent shrink drift
+    if (isSameDims) {
+      let keptExisting = false;
+      const curHalf = baseW / 2 + padW;
+      const curDepth = baseD + padD;
+      for (const em of edgeMeta) {
+        const projS = ((ox - em.a.xM) * em.dx + (oz - em.a.zM) * em.dz) / Math.max(1e-6, em.len);
+        if (projS < curHalf + 0.05 || projS > em.len - curHalf - 0.05) continue;
+        const ex = em.a.xM + em.tx * projS;
+        const ez = em.a.zM + em.tz * projS;
+        const wallDist = Math.abs((ox - ex) * em.nx + (oz - ez) * em.nz);
+        if (wallDist > 0.36) continue;
+        if (hasIntervalConflict(em.i, projS - curHalf, projS + curHalf, yMin, yMax, 0.08)) continue;
+        if (!isOrientedWallBoxClear(ex, ez, em.tx, em.tz, em.nx, em.nz, curHalf, curDepth, poly, em.i, 0.03)) {
+          continue;
+        }
+        reserveSlot(em.i, projS - curHalf, projS + curHalf, yMin, yMax, obj.id);
+        if (obj.category === "tv") {
+          tvEdgePos = {
+            position: obj.transform.position,
+            rotationY: obj.transform.rotationY,
+            edgeIdx: em.i,
+          };
+        }
+        keptExisting = true;
+        break;
+      }
+      if (keptExisting) continue;
+    }
+
     let placed = false;
 
-    for (const scaleTry of [1.0, 0.88, 0.78, 0.68, 0.56, 0.45]) {
+    for (const scaleTry of [1.0, 0.94, 0.88, 0.82, 0.76, 0.68, 0.6, 0.52, 0.45]) {
       const effHalf = (baseW * scaleTry) / 2 + padW;
       const effDepth = baseD + padD;
       const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
@@ -1153,7 +1196,35 @@ export function reconcileRoomObjectsToPolygon(
     const { padW, padD } = getVisualEdgePadding(obj);
     let fitted = false;
 
-    for (const sTry of [1.0, 0.88, 0.76, 0.64, 0.52]) {
+    // On repeated identical resize_room calls, keep already-valid floor solids in place (zero shrink drift)
+    if (isSameDims) {
+      const effW = obj.dimsM.w * obj.transform.scale[0];
+      const effD = obj.dimsM.d * obj.transform.scale[2];
+      const cos = Math.abs(Math.cos(obj.transform.rotationY));
+      const sin = Math.abs(Math.sin(obj.transform.rotationY));
+      const halfX = (effW * cos + effD * sin) / 2 + padW * 0.4;
+      const halfZ = (effW * sin + effD * cos) / 2 + padD * 0.4;
+      if (isFootprintInsidePolygon(ox, oz, halfX, halfZ, poly, 0.03)) {
+        const curBox: Box2D = {
+          minX: ox - halfX,
+          maxX: ox + halfX,
+          minZ: oz - halfZ,
+          maxZ: oz + halfZ,
+          minY: 0,
+          maxY: obj.dimsM.h * obj.transform.scale[1],
+        };
+        if (
+          obj.category === "decor" ||
+          !placedBoxes.some((b) => boxesOverlap2D(curBox, b, -0.04))
+        ) {
+          parentDeltas.set(obj.id, { dx: 0, dz: 0 });
+          if (obj.category !== "decor") placedBoxes.push(curBox);
+          continue;
+        }
+      }
+    }
+
+    for (const sTry of [1.0, 0.94, 0.88, 0.82, 0.76, 0.68, 0.6, 0.52]) {
       const effW = obj.dimsM.w * obj.transform.scale[0] * sTry;
       const effD = obj.dimsM.d * obj.transform.scale[2] * sTry;
       const cos = Math.abs(Math.cos(obj.transform.rotationY));
@@ -1370,9 +1441,37 @@ export function runSpatialFitCheck(doc: SceneDocument): SpatialWarning[] {
     }
   }
 
-  // 2. Door & window obstruction checks
+  // 2. Door & window obstruction checks (aligned to polygon wall placements when customPolygon active)
+  const polyOpeningPlacements = poly
+    ? resolveOpeningPolygonPlacements(doc.room.openings, poly, doc.room.dimsM)
+    : null;
   for (const opening of doc.room.openings) {
-    const clearBox = getOpeningClearanceBox(opening, doc.room.dimsM);
+    let clearBox: Box2D;
+    const pl = polyOpeningPlacements?.get(opening.id);
+    if (pl) {
+      const depth = opening.kind === "door" ? Math.max(0.8, opening.swingDepthM) : 0.45;
+      const halfSpan = pl.fitWidthM / 2;
+      const tx = -pl.nz;
+      const tz = pl.nx;
+      const c1x = pl.xM - tx * halfSpan;
+      const c1z = pl.zM - tz * halfSpan;
+      const c2x = pl.xM + tx * halfSpan;
+      const c2z = pl.zM + tz * halfSpan;
+      const c3x = c2x + pl.nx * depth;
+      const c3z = c2z + pl.nz * depth;
+      const c4x = c1x + pl.nx * depth;
+      const c4z = c1z + pl.nz * depth;
+      clearBox = {
+        minX: Math.min(c1x, c2x, c3x, c4x),
+        maxX: Math.max(c1x, c2x, c3x, c4x),
+        minZ: Math.min(c1z, c2z, c3z, c4z),
+        maxZ: Math.max(c1z, c2z, c3z, c4z),
+        minY: opening.sillHeightM,
+        maxY: opening.sillHeightM + opening.heightM,
+      };
+    } else {
+      clearBox = getOpeningClearanceBox(opening, doc.room.dimsM);
+    }
     for (const obj of floorSolids) {
       const box = getObjectWorldBox(obj);
       if (!boxesOverlap2D(box, clearBox, -0.04)) continue;

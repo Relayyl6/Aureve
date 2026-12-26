@@ -15,11 +15,22 @@ const EMPTY_VAULT: RoomSnapshot[] = [];
 let cachedSnapshots: RoomSnapshot[] = EMPTY_VAULT;
 let hydrated = false;
 let hydrationInFlight: Promise<RoomSnapshot[]> | null = null;
+let reloadPending = false;
 let mutationVersion = 0;
+let queue: Promise<void> = Promise.resolve();
 let channelInitialized = false;
 let broadcastChannel: BroadcastChannel | null = null;
 
 const listeners = new Set<() => void>();
+
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn, fn);
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 function isValidVaultSnapshot(value: unknown): value is RoomSnapshot {
   if (!value || typeof value !== "object") return false;
@@ -64,10 +75,23 @@ function ensureBroadcastChannel() {
   try {
     broadcastChannel = new BroadcastChannel(CHANNEL_NAME);
     broadcastChannel.onmessage = () => {
+      if (hydrationInFlight) {
+        reloadPending = true;
+        return;
+      }
       void loadVaultSnapshots();
     };
   } catch {
     broadcastChannel = null;
+  }
+}
+
+function postVaultUpdate(version: number) {
+  try {
+    ensureBroadcastChannel();
+    broadcastChannel?.postMessage({ type: "vault-updated", version });
+  } catch {
+    // Ignore broadcast channel errors.
   }
 }
 
@@ -121,7 +145,7 @@ function readFromDb(db: IDBDatabase): Promise<RoomSnapshot[] | null> {
   });
 }
 
-function writeToDb(db: IDBDatabase, list: RoomSnapshot[]): Promise<void> {
+function writeToDb(db: IDBDatabase, list: RoomSnapshot[]): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
@@ -131,18 +155,18 @@ function writeToDb(db: IDBDatabase, list: RoomSnapshot[]): Promise<void> {
       } else {
         store.put(list, VAULT_KEY);
       }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
 
 /**
  * Reads all persisted 3D room snapshots from IndexedDB and refreshes the
- * module-level reactive cache. Never throws in SSR, jsdom, or private mode.
+ * module-level reactive cache. Serialized through the module write queue.
  */
 export async function loadVaultSnapshots(): Promise<RoomSnapshot[]> {
   if (hydrationInFlight) {
@@ -150,7 +174,7 @@ export async function loadVaultSnapshots(): Promise<RoomSnapshot[]> {
   }
 
   const startVersion = mutationVersion;
-  const task = (async (): Promise<RoomSnapshot[]> => {
+  const task = enqueue(async (): Promise<RoomSnapshot[]> => {
     const db = await openVaultDb();
     if (!db) {
       hydrated = true;
@@ -177,7 +201,7 @@ export async function loadVaultSnapshots(): Promise<RoomSnapshot[]> {
         // Ignore close errors.
       }
     }
-  })();
+  });
 
   hydrationInFlight = task;
   try {
@@ -186,40 +210,152 @@ export async function loadVaultSnapshots(): Promise<RoomSnapshot[]> {
     if (hydrationInFlight === task) {
       hydrationInFlight = null;
     }
+    if (reloadPending) {
+      reloadPending = false;
+      void loadVaultSnapshots();
+    }
   }
 }
 
 /**
  * Persists all captured room views (40+ angles) into IndexedDB and updates
- * the in-memory reactive cache immediately so `/visualise` and `/contact` stay synced.
+ * the in-memory reactive cache immediately. Returns false and rolls back cache
+ * if the IndexedDB write fails and no newer mutation superseded it.
  */
-export async function persistVaultSnapshots(list: RoomSnapshot[]): Promise<void> {
-  mutationVersion += 1;
+export async function persistVaultSnapshots(list: RoomSnapshot[]): Promise<boolean> {
+  const prevSnapshots = cachedSnapshots;
+  const prevHydrated = hydrated;
+  const opVersion = ++mutationVersion;
   const clean = sanitizeSnapshots(list);
   cachedSnapshots = clean;
   hydrated = true;
   notifyListeners();
 
-  const db = await openVaultDb();
-  if (!db) return;
+  return enqueue(async (): Promise<boolean> => {
+    const db = await openVaultDb();
+    if (!db) return true;
 
-  try {
-    await writeToDb(db, clean);
+    let ok = false;
     try {
-      ensureBroadcastChannel();
-      broadcastChannel?.postMessage({ type: "vault-updated", version: mutationVersion });
+      ok = await writeToDb(db, clean);
+      if (ok) {
+        postVaultUpdate(opVersion);
+      } else if (mutationVersion === opVersion) {
+        cachedSnapshots = prevSnapshots;
+        hydrated = prevHydrated;
+        notifyListeners();
+      }
     } catch {
-      // Ignore broadcast channel errors.
+      if (mutationVersion === opVersion) {
+        cachedSnapshots = prevSnapshots;
+        hydrated = prevHydrated;
+        notifyListeners();
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors.
+      }
     }
-  } catch {
-    // Keep in-memory cache intact even if IndexedDB write fails.
-  } finally {
+    return ok;
+  });
+}
+
+function mutateVaultQueued(
+  transform: (base: RoomSnapshot[]) => RoomSnapshot[],
+  fallbackList: RoomSnapshot[] = EMPTY_VAULT,
+): Promise<{ snapshots: RoomSnapshot[]; ok: boolean }> {
+  return enqueue(async () => {
+    const prevSnapshots = cachedSnapshots;
+    const prevHydrated = hydrated;
+    const opVersion = ++mutationVersion;
+    const db = await openVaultDb();
+    let base = cachedSnapshots;
+
+    if (db) {
+      try {
+        const loaded = await readFromDb(db);
+        if (loaded !== null) {
+          base = loaded;
+        }
+      } catch {
+        // Keep in-memory base on read error
+      }
+    }
+
+    if (base.length === 0 && !prevHydrated && fallbackList.length > 0) {
+      base = sanitizeSnapshots(fallbackList);
+    }
+
+    const next = sanitizeSnapshots(transform(base));
+    cachedSnapshots = next;
+    hydrated = true;
+    notifyListeners();
+
+    if (!db) return { snapshots: next, ok: true };
+
+    let ok = false;
     try {
-      db.close();
+      ok = await writeToDb(db, next);
+      if (ok) {
+        postVaultUpdate(opVersion);
+      } else if (mutationVersion === opVersion) {
+        cachedSnapshots = prevSnapshots;
+        hydrated = prevHydrated;
+        notifyListeners();
+      }
     } catch {
-      // Ignore close errors.
+      if (mutationVersion === opVersion) {
+        cachedSnapshots = prevSnapshots;
+        hydrated = prevHydrated;
+        notifyListeners();
+      }
+    } finally {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors.
+      }
     }
+    return { snapshots: ok ? next : cachedSnapshots, ok };
+  });
+}
+
+/**
+ * Atomically appends or replaces a single snapshot inside the serialized queue.
+ */
+export function appendVaultSnapshot(
+  snap: RoomSnapshot,
+  fallbackList: RoomSnapshot[] = EMPTY_VAULT,
+): Promise<{ snapshots: RoomSnapshot[]; ok: boolean }> {
+  if (!isValidVaultSnapshot(snap)) {
+    return Promise.resolve({ snapshots: cachedSnapshots, ok: false });
   }
+  return mutateVaultQueued(
+    (base) => [...base.filter((e) => e.viewpointId !== snap.viewpointId), snap],
+    fallbackList,
+  );
+}
+
+/**
+ * Atomically removes a single snapshot by viewpointId inside the serialized queue.
+ */
+export function removeVaultSnapshot(
+  viewpointId: string,
+  fallbackList: RoomSnapshot[] = EMPTY_VAULT,
+): Promise<{ snapshots: RoomSnapshot[]; ok: boolean }> {
+  return mutateVaultQueued(
+    (base) => base.filter((e) => e.viewpointId !== viewpointId),
+    fallbackList,
+  );
+}
+
+/**
+ * Reports whether the vault has completed at least one hydration or mutation.
+ */
+export function isVaultHydrated(): boolean {
+  return hydrated;
 }
 
 /**

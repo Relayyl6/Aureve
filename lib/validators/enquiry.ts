@@ -49,6 +49,18 @@ export const enquiryStudioSpecSchema = z
     roomName: z.string().trim().max(80).optional(),
     houseType: z.string().trim().max(80).optional(),
     dimsLabel: z.string().trim().max(90).optional(),
+    customPolygon: z
+      .array(
+        z
+          .object({
+            xM: z.number().finite().min(-30).max(30),
+            zM: z.number().finite().min(-30).max(30),
+          })
+          .strict(),
+      )
+      .min(3)
+      .max(24)
+      .optional(),
     themeName: z.string().trim().max(100).optional(),
     mode: z.enum(["owner", "renter"]).optional(),
     lightingLabel: z.string().trim().max(60).optional(),

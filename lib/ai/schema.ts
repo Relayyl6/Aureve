@@ -81,6 +81,16 @@ export const SceneSummarySchema = z.object({
       heightM: z.number().min(2).max(6),
     })
     .optional(),
+  customPolygon: z
+    .array(
+      z.object({
+        xM: z.number(),
+        zM: z.number(),
+      }),
+    )
+    .min(3)
+    .max(24)
+    .optional(),
   openings: z.array(SceneSummaryOpeningSchema).max(16).optional(),
   selectedObjectId: z.string().max(80).nullable().optional(),
   objects: z.array(SceneSummaryObjectSchema).max(80),

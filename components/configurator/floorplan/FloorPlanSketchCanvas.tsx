@@ -113,6 +113,83 @@ function computePolygonAreaSqm(points: DrawnWallPoint[]): number {
   return Math.round(Math.abs(sum * 0.5) * 10) / 10;
 }
 
+function orientation(a: DrawnWallPoint, b: DrawnWallPoint, c: DrawnWallPoint): number {
+  const val = (b.yM - a.yM) * (c.xM - b.xM) - (b.xM - a.xM) * (c.yM - b.yM);
+  if (Math.abs(val) < 1e-9) return 0;
+  return val > 0 ? 1 : 2;
+}
+
+function pointOnSegment(a: DrawnWallPoint, b: DrawnWallPoint, p: DrawnWallPoint): boolean {
+  return (
+    p.xM <= Math.max(a.xM, b.xM) + 1e-6 &&
+    p.xM >= Math.min(a.xM, b.xM) - 1e-6 &&
+    p.yM <= Math.max(a.yM, b.yM) + 1e-6 &&
+    p.yM >= Math.min(a.yM, b.yM) - 1e-6
+  );
+}
+
+function segmentsIntersect(
+  a: DrawnWallPoint,
+  b: DrawnWallPoint,
+  c: DrawnWallPoint,
+  d: DrawnWallPoint,
+): boolean {
+  const o1 = orientation(a, b, c);
+  const o2 = orientation(a, b, d);
+  const o3 = orientation(c, d, a);
+  const o4 = orientation(c, d, b);
+  if (o1 !== o2 && o3 !== o4) return true;
+  if (o1 === 0 && pointOnSegment(a, b, c)) return true;
+  if (o2 === 0 && pointOnSegment(a, b, d)) return true;
+  if (o3 === 0 && pointOnSegment(c, d, a)) return true;
+  if (o4 === 0 && pointOnSegment(c, d, b)) return true;
+  return false;
+}
+
+function hasDuplicatePoints(points: DrawnWallPoint[], eps = 0.05): boolean {
+  for (let i = 0; i < points.length; i++) {
+    for (let j = i + 1; j < points.length; j++) {
+      const a = points[i]!;
+      const b = points[j]!;
+      if (Math.hypot(a.xM - b.xM, a.yM - b.yM) < eps) return true;
+    }
+  }
+  return false;
+}
+
+function hasSelfIntersection(points: DrawnWallPoint[]): boolean {
+  const n = points.length;
+  if (n < 4) return false;
+  for (let i = 0; i < n; i++) {
+    const a = points[i]!;
+    const b = points[(i + 1) % n]!;
+    for (let j = i + 1; j < n; j++) {
+      // Skip same edge and adjacent edges sharing a vertex
+      if (j === i || j === i + 1 || (i === 0 && j === n - 1)) continue;
+      const c = points[j]!;
+      const d = points[(j + 1) % n]!;
+      if (segmentsIntersect(a, b, c, d)) return true;
+    }
+  }
+  return false;
+}
+
+function validatePolygonForApply(points: DrawnWallPoint[]): string | null {
+  if (points.length < 3) {
+    return "Place at least 3 corners to form a closed room before applying.";
+  }
+  if (hasDuplicatePoints(points)) {
+    return "Two corners overlap — drag or undo duplicate points before applying.";
+  }
+  if (hasSelfIntersection(points)) {
+    return "Walls cross each other — adjust corners so edges do not intersect.";
+  }
+  if (computePolygonAreaSqm(points) < 1.0) {
+    return "Room area is too small (minimum 1.0 m²) — expand the outline before applying.";
+  }
+  return null;
+}
+
 function computeWalls(points: DrawnWallPoint[], closed: boolean): DrawnWallSegment[] {
   const segs: DrawnWallSegment[] = [];
   if (points.length < 2) return segs;
@@ -307,6 +384,8 @@ export function FloorPlanSketchCanvas({
   const [hoverPoint, setHoverPoint] = useState<DrawnWallPoint | null>(null);
   const [snapCloseActive, setSnapCloseActive] = useState<boolean>(false);
   const [builtNotice, setBuiltNotice] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [dimDrafts, setDimDrafts] = useState<{ w?: string; d?: string; h?: string }>({});
   const [buildState, setBuildState] = useState<"idle" | "building" | "done">("idle");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [doneAction, setDoneAction] = useState<string | null>(null);
@@ -412,23 +491,55 @@ export function FloorPlanSketchCanvas({
   const scaleLayoutToDimensions = (nextW: number, nextD: number) => {
     const safeW = roundCm(clamp(nextW, ROOM_WIDTH_MIN_M, ROOM_WIDTH_MAX_M));
     const safeD = roundCm(clamp(nextD, ROOM_DEPTH_MIN_M, ROOM_DEPTH_MAX_M));
+    const canvasMaxW = CANVAS_W / PX_PER_M;
+    const canvasMaxD = CANVAS_H / PX_PER_M;
+    const padM = 0.35;
+    const fitScale = Math.min(
+      1,
+      (canvasMaxW - padM * 2) / Math.max(0.5, safeW),
+      (canvasMaxD - padM * 2) / Math.max(0.5, safeD),
+    );
+    const drawW = safeW * fitScale;
+    const drawD = safeD * fitScale;
     if (points.length < 3) {
-      setPoints(makeRectPoints(safeW, safeD));
+      setPoints(makeRectPoints(drawW, drawD));
       setIsClosed(true);
+      setValidationError(null);
       return;
     }
     const b = computeBounds(points);
-    const scaleX = safeW / Math.max(0.5, b.widthM);
-    const scaleY = safeD / Math.max(0.5, b.depthM);
-    const targetOx = roundCm((CANVAS_W / PX_PER_M - safeW) / 2);
-    const targetOy = roundCm((CANVAS_H / PX_PER_M - safeD) / 2);
+    const scaleX = drawW / Math.max(0.5, b.widthM);
+    const scaleY = drawD / Math.max(0.5, b.depthM);
+    const targetOx = roundCm((canvasMaxW - drawW) / 2);
+    const targetOy = roundCm((canvasMaxD - drawD) / 2);
     setPoints((prev) =>
       prev.map((p) => ({
-        xM: roundCm(targetOx + (p.xM - b.minX) * scaleX),
-        yM: roundCm(targetOy + (p.yM - b.minY) * scaleY),
+        xM: roundCm(clamp(targetOx + (p.xM - b.minX) * scaleX, padM, canvasMaxW - padM)),
+        yM: roundCm(clamp(targetOy + (p.yM - b.minY) * scaleY, padM, canvasMaxD - padM)),
       })),
     );
     setBuiltNotice(null);
+    setValidationError(null);
+  };
+
+  const commitSketchDimDraft = (axis: "w" | "d" | "h") => {
+    const raw = dimDrafts[axis];
+    setDimDrafts((prev) => {
+      const next = { ...prev };
+      delete next[axis];
+      return next;
+    });
+    if (raw === undefined) return;
+    const parsed = Number.parseFloat(raw.trim().replace(/,/g, "."));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    if (axis === "w") {
+      scaleLayoutToDimensions(parsed, bounds.depthM || initialDepthM);
+    } else if (axis === "d") {
+      scaleLayoutToDimensions(bounds.widthM || initialWidthM, parsed);
+    } else {
+      setHeightM(roundCm(clamp(parsed, ROOM_HEIGHT_MIN_M, ROOM_HEIGHT_MAX_M)));
+      setBuiltNotice(null);
+    }
   };
 
   const applyWallLengthEdit = (wallIdx: number, rawVal: string) => {
@@ -479,6 +590,7 @@ export function FloorPlanSketchCanvas({
       );
     });
     setBuiltNotice(null);
+    setValidationError(null);
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -503,25 +615,44 @@ export function FloorPlanSketchCanvas({
     setHoverPoint(pt);
     setSnapCloseActive(false);
     setBuiltNotice(null);
+    setValidationError(null);
   };
 
   const handleBuildAndApply = () => {
-    if (readOnly || points.length < 3 || buildState === "building") return;
+    if (readOnly || buildState === "building") return;
+    const err = validatePolygonForApply(points);
+    if (err) {
+      setValidationError(err);
+      setBuiltNotice(null);
+      return;
+    }
+    setValidationError(null);
     setBuildState("building");
     setBuiltNotice(null);
     window.requestAnimationFrame(() => {
       scheduleTimer(() => {
         const finalClosed = true;
         setIsClosed(finalClosed);
-        const finalWalls = computeWalls(points, true);
         const b = computeBounds(points);
         const finalW = roundCm(clamp(b.widthM, ROOM_WIDTH_MIN_M, ROOM_WIDTH_MAX_M));
         const finalD = roundCm(clamp(b.depthM, ROOM_DEPTH_MIN_M, ROOM_DEPTH_MAX_M));
         const finalH = roundCm(clamp(heightM, ROOM_HEIGHT_MIN_M, ROOM_HEIGHT_MAX_M));
-        const finalArea = computePolygonAreaSqm(points) || roundCm(finalW * finalD);
+        const scaleX = finalW / Math.max(0.01, b.widthM);
+        const scaleY = finalD / Math.max(0.01, b.depthM);
+        const scaledPoints = points.map((p) => ({
+          xM: roundCm(b.minX + (p.xM - b.minX) * scaleX),
+          yM: roundCm(b.minY + (p.yM - b.minY) * scaleY),
+        }));
+        const finalArea = computePolygonAreaSqm(scaledPoints);
+        if (finalArea < 1.0) {
+          setBuildState("idle");
+          setValidationError("Scaled room area is too small (minimum 1.0 m²).");
+          return;
+        }
+        const finalWalls = computeWalls(scaledPoints, true);
 
         const imageDataUrl = renderBlueprintPng(
-          points,
+          scaledPoints,
           finalWalls,
           roomLabel,
           finalW,
@@ -536,7 +667,7 @@ export function FloorPlanSketchCanvas({
           depthM: finalD,
           heightM: finalH,
           areaSqm: finalArea,
-          points,
+          points: scaledPoints,
           walls: finalWalls,
           imageDataUrl,
           updatedAt: new Date().toISOString(),
@@ -579,6 +710,7 @@ export function FloorPlanSketchCanvas({
                 setHoverPoint(null);
                 setSnapCloseActive(false);
                 setBuiltNotice(null);
+                setValidationError(null);
               })
             }
             className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
@@ -608,6 +740,7 @@ export function FloorPlanSketchCanvas({
                 setHoverPoint(null);
                 setSnapCloseActive(false);
                 setBuiltNotice(null);
+                setValidationError(null);
               })
             }
             className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${glass.divider} ${glass.inactivePill}`}
@@ -637,6 +770,7 @@ export function FloorPlanSketchCanvas({
                 setHoverPoint(null);
                 setSnapCloseActive(false);
                 setBuiltNotice(null);
+                setValidationError(null);
               })
             }
             className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${glass.divider} ${glass.inactivePill}`}
@@ -657,6 +791,7 @@ export function FloorPlanSketchCanvas({
                 setPoints((prev) => prev.slice(0, -1));
                 setIsClosed(false);
                 setSnapCloseActive(false);
+                setValidationError(null);
               }, 110)
             }
             aria-label="Undo last corner"
@@ -680,6 +815,7 @@ export function FloorPlanSketchCanvas({
                 setSnapCloseActive(false);
                 saveCustomFloorPlanSketch(null);
                 setBuiltNotice(null);
+                setValidationError(null);
               }, 140)
             }
             aria-label="Clear canvas"
@@ -693,19 +829,37 @@ export function FloorPlanSketchCanvas({
           </button>
         </div>
 
-        {/* Direct Width × Breadth × Height Inputs */}
+        {/* Direct Width × Breadth × Height Inputs (commit cleanly on blur / Enter) */}
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <label className="inline-flex items-center gap-1">
             <span className={glass.muted}>W</span>
             <input
-              type="number"
-              step="0.1"
-              min={ROOM_WIDTH_MIN_M}
-              max={ROOM_WIDTH_MAX_M}
-              value={bounds.widthM ? Number(bounds.widthM.toFixed(2)) : ""}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                if (Number.isFinite(v)) scaleLayoutToDimensions(v, bounds.depthM || initialDepthM);
+              type="text"
+              inputMode="decimal"
+              disabled={readOnly}
+              value={dimDrafts.w ?? (bounds.widthM ? bounds.widthM.toFixed(2) : "")}
+              onFocus={(e) => {
+                setDimDrafts((prev) => ({
+                  ...prev,
+                  w: prev.w ?? (bounds.widthM ? bounds.widthM.toFixed(2) : ""),
+                }));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => setDimDrafts((prev) => ({ ...prev, w: e.target.value }))}
+              onBlur={() => commitSketchDimDraft("w")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitSketchDimDraft("w");
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setDimDrafts((prev) => {
+                    const next = { ...prev };
+                    delete next.w;
+                    return next;
+                  });
+                  e.currentTarget.blur();
+                }
               }}
               aria-label="Drawn room width in metres"
               className={`w-16 rounded-full border px-2 py-1 text-center font-mono text-[11px] ${glass.divider} bg-transparent ${glass.heading}`}
@@ -714,14 +868,32 @@ export function FloorPlanSketchCanvas({
           <label className="inline-flex items-center gap-1">
             <span className={glass.muted}>B</span>
             <input
-              type="number"
-              step="0.1"
-              min={ROOM_DEPTH_MIN_M}
-              max={ROOM_DEPTH_MAX_M}
-              value={bounds.depthM ? Number(bounds.depthM.toFixed(2)) : ""}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                if (Number.isFinite(v)) scaleLayoutToDimensions(bounds.widthM || initialWidthM, v);
+              type="text"
+              inputMode="decimal"
+              disabled={readOnly}
+              value={dimDrafts.d ?? (bounds.depthM ? bounds.depthM.toFixed(2) : "")}
+              onFocus={(e) => {
+                setDimDrafts((prev) => ({
+                  ...prev,
+                  d: prev.d ?? (bounds.depthM ? bounds.depthM.toFixed(2) : ""),
+                }));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => setDimDrafts((prev) => ({ ...prev, d: e.target.value }))}
+              onBlur={() => commitSketchDimDraft("d")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitSketchDimDraft("d");
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setDimDrafts((prev) => {
+                    const next = { ...prev };
+                    delete next.d;
+                    return next;
+                  });
+                  e.currentTarget.blur();
+                }
               }}
               aria-label="Drawn room breadth in metres"
               className={`w-16 rounded-full border px-2 py-1 text-center font-mono text-[11px] ${glass.divider} bg-transparent ${glass.heading}`}
@@ -730,14 +902,29 @@ export function FloorPlanSketchCanvas({
           <label className="inline-flex items-center gap-1">
             <span className={glass.muted}>H</span>
             <input
-              type="number"
-              step="0.05"
-              min={ROOM_HEIGHT_MIN_M}
-              max={ROOM_HEIGHT_MAX_M}
-              value={Number(heightM.toFixed(2))}
-              onChange={(e) => {
-                const v = Number.parseFloat(e.target.value);
-                if (Number.isFinite(v)) setHeightM(clamp(v, ROOM_HEIGHT_MIN_M, ROOM_HEIGHT_MAX_M));
+              type="text"
+              inputMode="decimal"
+              disabled={readOnly}
+              value={dimDrafts.h ?? heightM.toFixed(2)}
+              onFocus={(e) => {
+                setDimDrafts((prev) => ({ ...prev, h: prev.h ?? heightM.toFixed(2) }));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => setDimDrafts((prev) => ({ ...prev, h: e.target.value }))}
+              onBlur={() => commitSketchDimDraft("h")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitSketchDimDraft("h");
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setDimDrafts((prev) => {
+                    const next = { ...prev };
+                    delete next.h;
+                    return next;
+                  });
+                  e.currentTarget.blur();
+                }
               }}
               aria-label="Drawn ceiling height in metres"
               className={`w-15 rounded-full border px-2 py-1 text-center font-mono text-[11px] ${glass.divider} bg-transparent ${glass.heading}`}
@@ -815,6 +1002,7 @@ export function FloorPlanSketchCanvas({
                 prev.map((p, i) => (i === draggingVertex ? raw : p)),
               );
               setBuiltNotice(null);
+              setValidationError(null);
             } else if (!isClosed) {
               const { point, closing } = snapDrawingPoint(raw);
               setHoverPoint(point);
@@ -831,7 +1019,17 @@ export function FloorPlanSketchCanvas({
             }
             setDraggingVertex(null);
           }}
-          onPointerCancel={() => setDraggingVertex(null)}
+          onPointerCancel={(e) => {
+            if (draggingVertex !== null) {
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+            }
+            setDraggingVertex(null);
+          }}
+          onLostPointerCapture={() => setDraggingVertex(null)}
           onPointerLeave={() => {
             if (draggingVertex === null) {
               setHoverPoint(null);
@@ -1154,6 +1352,19 @@ export function FloorPlanSketchCanvas({
           )}
         </button>
       </div>
+
+      {validationError ? (
+        <p
+          role="alert"
+          className={`rounded-xl border px-3 py-2 text-[11px] font-medium ${
+            isDark
+              ? "border-amber-400/45 bg-amber-950/45 text-amber-200"
+              : "border-[#9A3412]/30 bg-[#FFF7ED] text-[#7C2D12]"
+          }`}
+        >
+          {validationError}
+        </p>
+      ) : null}
 
       {builtNotice ? (
         <p className={`text-[11px] font-medium ${isDark ? "text-[var(--gold-300)]" : "text-[#5A0F24]"}`}>

@@ -15,6 +15,7 @@ import {
   type OpeningCameraAnchor,
   type RoomCameraBounds,
 } from "@/lib/configurator/camera";
+import { clampFootprintInsidePolygon, isPointInPolygon } from "@/lib/scene/spatial";
 import type { RoomTarget } from "@/components/configurator/rooms/ProceduralMaterials";
 
 export type CameraNavMode = "look" | "turn" | "walk";
@@ -34,6 +35,8 @@ export type CameraRigProps = {
   roomDims?: { widthM: number; depthM: number; heightM: number };
   /** Architectural openings (doors, windows, archways) for dynamic Window viewpoint alignment */
   openings?: readonly OpeningCameraAnchor[];
+  /** Custom drawn polygon walls for keeping camera orbit/pan strictly inside room walls */
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>;
   /** Optional v2 selected SceneObject id (kept purely for invalidation — never hijacks user camera) */
   selectedObjectId?: string | null;
   /** Camera gesture mode: 'look' orbits, 'turn' rotates 360° on the spot, 'walk' pans across the floor */
@@ -84,12 +87,35 @@ function clampTargetToBounds(target: THREE.Vector3, bounds: RoomCameraBounds): v
   );
 }
 
-function clampPositionToBounds(position: THREE.Vector3, bounds: RoomCameraBounds): void {
+function clampPositionToBounds(
+  position: THREE.Vector3,
+  bounds: RoomCameraBounds,
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>,
+): void {
   position.set(
     THREE.MathUtils.clamp(position.x, bounds.cameraX[0], bounds.cameraX[1]),
     THREE.MathUtils.clamp(position.y, bounds.cameraY[0], bounds.cameraY[1]),
     THREE.MathUtils.clamp(position.z, bounds.cameraZ[0], bounds.cameraZ[1]),
   );
+  if (customPolygon && customPolygon.length >= 3) {
+    const margin = isPointInPolygon(position.x, position.z, customPolygon) ? 0.22 : 0.24;
+    const clamped = clampFootprintInsidePolygon(position.x, position.z, 0.06, 0.06, customPolygon, margin);
+    position.x = clamped.x;
+    position.z = clamped.z;
+  }
+}
+
+function clampTargetToPolygon(
+  target: THREE.Vector3,
+  bounds: RoomCameraBounds,
+  customPolygon?: ReadonlyArray<{ xM: number; zM: number }>,
+): void {
+  clampTargetToBounds(target, bounds);
+  if (customPolygon && customPolygon.length >= 3) {
+    const clamped = clampFootprintInsidePolygon(target.x, target.z, 0.04, 0.04, customPolygon, 0.12);
+    target.x = clamped.x;
+    target.z = clamped.z;
+  }
 }
 
 /**
@@ -110,6 +136,7 @@ export function CameraRig({
   orbitLockRef,
   roomDims,
   openings,
+  customPolygon,
   selectedObjectId = null,
   navMode = "look",
   cameraActionSignal = null,
@@ -122,14 +149,19 @@ export function CameraRig({
 
   const bounds = getAdaptiveCameraBounds(roomId, roomDims);
   const boundsRef = useRef<RoomCameraBounds>(bounds);
+  const customPolygonRef = useRef(customPolygon);
   const prevRoomRef = useRef<string | null>(null);
   const prevViewpointRef = useRef<string | null>(null);
   const lastHandledSeqRef = useRef<number>(0);
-  const latestViewContextRef = useRef({ roomId, viewpointId, roomDims, openings });
+  const latestViewContextRef = useRef({ roomId, viewpointId, roomDims, openings, customPolygon });
   const isApplyingTweenRef = useRef<boolean>(false);
   const pendingSnapPoseRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
-  latestViewContextRef.current = { roomId, viewpointId, roomDims, openings };
+  latestViewContextRef.current = { roomId, viewpointId, roomDims, openings, customPolygon };
+
+  useEffect(() => {
+    customPolygonRef.current = customPolygon;
+  }, [customPolygon]);
 
   const transitionRef = useRef<CameraTransition>({
     active: false,
@@ -178,8 +210,8 @@ export function CameraRig({
     const roomBounds = getAdaptiveCameraBounds(roomId, roomDims);
     const nextPos = new THREE.Vector3(pose.position[0], pose.position[1], pose.position[2]);
     const nextTarget = new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]);
-    clampPositionToBounds(nextPos, roomBounds);
-    clampTargetToBounds(nextTarget, roomBounds);
+    clampPositionToBounds(nextPos, roomBounds, customPolygon);
+    clampTargetToPolygon(nextTarget, roomBounds, customPolygon);
 
     const controls = controlsRef.current;
     const durationMs = isRoomSwitch ? 0 : getViewpointGlideDurationMs(reducedMotion);
@@ -215,7 +247,7 @@ export function CameraRig({
       toTarget: nextTarget,
     };
     invalidate();
-  }, [roomId, viewpointId, roomDims, openings, reducedMotion, invalidate]);
+  }, [roomId, viewpointId, roomDims, openings, customPolygon, reducedMotion, invalidate]);
 
   // Clicking an object or toggling moving parts NEVER snaps/moves the user's camera back to landing.
   // Camera moves ONLY on explicit Viewpoint selection, Room switch, or Reset View action.
@@ -232,6 +264,7 @@ export function CameraRig({
       viewpointId: curViewpointId,
       roomDims: curDims,
       openings: curOpenings,
+      customPolygon: curPoly,
     } = latestViewContextRef.current;
     const activeBounds = boundsRef.current;
     const fromPos = controls.object.position.clone();
@@ -243,8 +276,8 @@ export function CameraRig({
       const pose = resolveDynamicRoomViewpoint(curRoomId, curViewpointId, curDims, curOpenings);
       toPos.set(pose.position[0], pose.position[1], pose.position[2]);
       toTarget.set(pose.target[0], pose.target[1], pose.target[2]);
-      clampPositionToBounds(toPos, activeBounds);
-      clampTargetToBounds(toTarget, activeBounds);
+      clampPositionToBounds(toPos, activeBounds, curPoly);
+      clampTargetToPolygon(toTarget, activeBounds, curPoly);
     } else {
       const offset = fromPos.clone().sub(fromTarget);
       const dist = Math.max(0.4, offset.length());
@@ -256,7 +289,7 @@ export function CameraRig({
       );
       offset.normalize().multiplyScalar(nextDist);
       toPos.copy(fromTarget).add(offset);
-      clampPositionToBounds(toPos, activeBounds);
+      clampPositionToBounds(toPos, activeBounds, curPoly);
     }
 
     if (reducedMotion) {
@@ -375,10 +408,11 @@ export function CameraRig({
     if (!controls) return;
 
     const activeBounds = boundsRef.current;
+    const activePoly = customPolygonRef.current;
     if (navMode !== "turn") {
-      clampTargetToBounds(controls.target, activeBounds);
+      clampTargetToPolygon(controls.target, activeBounds, activePoly);
     }
-    clampPositionToBounds(controls.object.position, activeBounds);
+    clampPositionToBounds(controls.object.position, activeBounds, activePoly);
 
     if (!isApplyingTweenRef.current) {
       invalidate();
@@ -408,14 +442,15 @@ export function CameraRig({
     const easedT = easeInOutSine(rawT);
 
     isApplyingTweenRef.current = true;
+    const activePoly = customPolygonRef.current;
     if (tr.moveCamera) {
       controls.object.position.lerpVectors(tr.fromPos, tr.toPos, easedT);
-      clampPositionToBounds(controls.object.position, boundsRef.current);
+      clampPositionToBounds(controls.object.position, boundsRef.current, activePoly);
     }
     controls.target.lerpVectors(tr.fromTarget, tr.toTarget, easedT);
     const activeBounds = boundsRef.current;
     if (navMode !== "turn") {
-      clampTargetToBounds(controls.target, boundsRef.current);
+      clampTargetToPolygon(controls.target, boundsRef.current, activePoly);
     } else {
       void activeBounds;
     }

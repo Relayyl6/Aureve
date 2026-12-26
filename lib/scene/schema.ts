@@ -589,7 +589,7 @@ export const DEFAULT_SLOT_TRANSFORMS: Record<
  */
 export function migrateDesignStateToSceneDocument(
   v1: DesignState,
-  options?: { id?: string; houseType?: HouseTypeId },
+  options?: { id?: string; houseType?: HouseTypeId; defaultMaterialId?: string },
 ): SceneDocument {
   const packMeta = DEFAULT_ROOM_DIMS_BY_PACK[v1.roomId] ?? DEFAULT_ROOM_DIMS_BY_PACK["living-01"]!;
   const houseType: HouseTypeId = options?.houseType ?? "single-bedroom-parlour";
@@ -612,7 +612,15 @@ export function migrateDesignStateToSceneDocument(
       }
     }
     if (slot.variantId && /^#[0-9a-fA-F]{6}$/.test(slot.variantId) && !parts.primary) {
-      parts.primary = { materialId: "mat_097", tint: slot.variantId };
+      const fallbackMaterialId =
+        options?.defaultMaterialId ??
+        Object.values(parts)[0]?.materialId ??
+        surfaces.wall?.materialId ??
+        surfaces.wall_main?.materialId ??
+        Object.values(surfaces)[0]?.materialId;
+      if (fallbackMaterialId) {
+        parts.primary = { materialId: fallbackMaterialId, tint: slot.variantId };
+      }
     }
     objects[`obj_${slotId}`] = {
       id: `obj_${slotId}`,

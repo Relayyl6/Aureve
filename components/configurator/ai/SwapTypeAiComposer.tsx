@@ -8,14 +8,40 @@ import {
   lastAssistantMessageIsCompleteWithToolCalls,
   type UIMessage,
 } from "ai";
-import { AlertCircle, Check, Sparkles, Undo2 } from "lucide-react";
+import { AlertCircle, Check, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { getStudioGlass } from "@/components/configurator/studio/studioGlass";
 import type { AiAttachment } from "@/lib/ai/schema";
 import { buildSceneSummary, mapAiToolCallToAction } from "@/lib/ai/tool-mapper";
 import { fetchVaultItemClient } from "@/lib/scene/vault-client";
-import type { SceneObject } from "@/lib/scene/schema";
+import type { SceneDocument, SceneObject } from "@/lib/scene/schema";
+import { runSpatialFitCheck } from "@/lib/scene/spatial";
 import { getGlobalSceneStore } from "@/lib/scene/store";
 import { StudioPromptComposer } from "./StudioPromptComposer";
+
+function createTimeoutCombinedSignal(
+  existing: AbortSignal | null | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error("Request timed out."));
+  }, timeoutMs);
+  const onParentAbort = () => controller.abort(existing?.reason);
+  if (existing) {
+    if (existing.aborted) {
+      controller.abort(existing.reason);
+    } else {
+      existing.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      existing?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
 
 export type SwapTypeAiComposerProps = {
   obj: SceneObject;
@@ -44,6 +70,9 @@ export function SwapTypeAiComposer({
   const [kept, setKept] = useState(false);
 
   const pendingAttachmentsRef = useRef<AiAttachment[]>([]);
+  const lastSubmittedRef = useRef<{ text: string; attachments: AiAttachment[] } | null>(null);
+  const preTurnDocRef = useRef<SceneDocument | null>(null);
+  const preTurnBaselineDocRef = useRef<SceneDocument | null>(null);
   const targetObjIdRef = useRef(obj.id);
   targetObjIdRef.current = obj.id;
 
@@ -63,17 +92,22 @@ export function SwapTypeAiComposer({
           return payload;
         },
         fetch: async (url, init) => {
-          const res = await window.fetch(url, init);
-          if (res.status === 503) {
-            setNotConfigured(true);
+          const { signal, cleanup } = createTimeoutCombinedSignal(init?.signal, 45_000);
+          try {
+            const res = await window.fetch(url, { ...init, signal });
+            if (res.status === 503) {
+              setNotConfigured(true);
+            }
+            return res;
+          } finally {
+            cleanup();
           }
-          return res;
         },
       }),
     [store],
   );
 
-  const { status, error, sendMessage, stop, clearError, addToolOutput } = useChat({
+  const { status, error, sendMessage, stop, regenerate, clearError, addToolOutput } = useChat({
     id: `swap-ai-${obj.id}`,
     transport,
     sendAutomaticallyWhen: ({ messages }) => {
@@ -98,9 +132,17 @@ export function SwapTypeAiComposer({
     onError: (err) => {
       if (
         err.message.toLowerCase().includes("ai_not_configured") ||
+        err.message.toLowerCase().includes("being configured") ||
         err.message.includes("503")
       ) {
         setNotConfigured(true);
+      }
+      const last = lastSubmittedRef.current;
+      if (last) {
+        setValue((prev) => (prev.trim().length > 0 ? prev : last.text));
+        if (last.attachments.length > 0) {
+          setAttachments((prev) => (prev.length > 0 ? prev : last.attachments));
+        }
       }
     },
     onToolCall: ({ toolCall }) => {
@@ -149,10 +191,15 @@ export function SwapTypeAiComposer({
         }
 
         if (mapped.commands.length > 0) {
+          if (!preTurnDocRef.current) {
+            const curState = store.getState();
+            preTurnDocRef.current = structuredClone(curState.doc);
+            preTurnBaselineDocRef.current = structuredClone(curState.baselineDoc);
+          }
           store.getState().dispatchBatch(mapped.commands);
+          setAppliedSummary(mapped.summary);
+          setKept(false);
         }
-        setAppliedSummary(mapped.summary);
-        setKept(false);
 
         void addToolOutput({
           tool: toolName,
@@ -173,12 +220,16 @@ export function SwapTypeAiComposer({
       setKept(false);
       clearError();
       pendingAttachmentsRef.current = currentAttachments;
+      lastSubmittedRef.current = { text, attachments: currentAttachments };
+      preTurnDocRef.current = null;
+      preTurnBaselineDocRef.current = null;
       setValue("");
       setAttachments([]);
       try {
         await sendMessage({ text });
       } catch {
-        // Handled by useChat onError / fetch 503 check
+        setValue(text);
+        setAttachments(currentAttachments);
       } finally {
         pendingAttachmentsRef.current = [];
       }
@@ -187,7 +238,32 @@ export function SwapTypeAiComposer({
   );
 
   const handleUndoSwap = () => {
-    store.getState().undo();
+    const snapshot = preTurnDocRef.current;
+    if (!snapshot) return;
+    const restored = structuredClone(snapshot);
+    const restoredBaseline = preTurnBaselineDocRef.current
+      ? structuredClone(preTurnBaselineDocRef.current)
+      : undefined;
+    store.setState((s) => ({
+      doc: restored,
+      baselineDoc: restoredBaseline ?? s.baselineDoc,
+      compareMode: false,
+      roomSnapshotsById: {
+        ...s.roomSnapshotsById,
+        [restored.room.id]: structuredClone(restored),
+      },
+      past: [
+        ...s.past,
+        { doc: structuredClone(s.doc), baselineDoc: structuredClone(s.baselineDoc) },
+      ].slice(-50),
+      future: [],
+      fitWarnings: runSpatialFitCheck(restored),
+      lastNotice: "Restored piece before AI swap",
+      lastNoticeKind: "info",
+    }));
+    store.getState().persistToStorage();
+    preTurnDocRef.current = null;
+    preTurnBaselineDocRef.current = null;
     setAppliedSummary(null);
     setKept(false);
   };
@@ -220,20 +296,26 @@ export function SwapTypeAiComposer({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setKept(true)}
+                onClick={() => {
+                  preTurnDocRef.current = null;
+                  preTurnBaselineDocRef.current = null;
+                  setKept(true);
+                }}
                 className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-full bg-[#4A0E1E] px-3 text-[11px] font-medium text-[#FAF9F6] hover:bg-[#5E1428]"
               >
                 <Check size={12} aria-hidden="true" />
                 <span>Keep</span>
               </button>
-              <button
-                type="button"
-                onClick={handleUndoSwap}
-                className={`inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-full border px-3 text-[11px] font-medium ${glass.divider} ${glass.inactivePill}`}
-              >
-                <Undo2 size={12} aria-hidden="true" />
-                <span>Undo</span>
-              </button>
+              {preTurnDocRef.current ? (
+                <button
+                  type="button"
+                  onClick={handleUndoSwap}
+                  className={`inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-full border px-3 text-[11px] font-medium ${glass.divider} ${glass.inactivePill}`}
+                >
+                  <Undo2 size={12} aria-hidden="true" />
+                  <span>Undo</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -250,17 +332,36 @@ export function SwapTypeAiComposer({
         >
           <AlertCircle size={14} className="mt-0.5 shrink-0 text-[#C89B54]" aria-hidden="true" />
           <span>
-            Custom AI swap needs <code className="font-mono text-[10px]">GOOGLE_GENERATIVE_AI_API_KEY</code>,{" "}
-            <code className="font-mono text-[10px]">OPENAI_API_KEY</code>, or{" "}
-            <code className="font-mono text-[10px]">ANTHROPIC_API_KEY</code> on the server.
+            Custom AI swap is temporarily unavailable while our studio service is being configured.
+            You can choose from the silhouettes above or try again shortly.
           </span>
         </div>
       ) : error ? (
-        <p role="alert" className="text-[11px] text-[#9B1C2E]">
-          {/api key/i.test(error.message ?? "")
-            ? "The AI API key configured on this deployment is invalid. Update GOOGLE_GENERATIVE_AI_API_KEY in Vercel Environment Variables and redeploy."
-            : "Could not reach the assistant right now. Try again shortly."}
-        </p>
+        <div
+          role="alert"
+          className={`space-y-1.5 rounded-xl border p-2.5 text-[11px] ${
+            isDark
+              ? "border-red-400/35 bg-red-950/35 text-[var(--ivory-50)]"
+              : "border-[#9B1C2E]/25 bg-[#FEF2F2] text-[#4A0E1E]"
+          }`}
+        >
+          <p className="leading-snug">
+            {/api key|unavailable/i.test(error.message ?? "")
+              ? "The Design Assistant is temporarily unavailable right now. Please try again shortly."
+              : "Could not reach the assistant right now. Try again shortly."}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              clearError();
+              void regenerate();
+            }}
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[#4A0E1E] px-3 text-[10px] font-medium text-[#FAF9F6] hover:bg-[#5E1428]"
+          >
+            <RotateCcw size={11} aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
       ) : null}
 
       <StudioPromptComposer

@@ -27,8 +27,34 @@ import {
 import { fetchVaultItemClient } from "@/lib/scene/vault-client";
 import type { SceneCommand } from "@/lib/scene/commands";
 import type { SceneDocument } from "@/lib/scene/schema";
+import { runSpatialFitCheck } from "@/lib/scene/spatial";
 import type { SceneStoreApi } from "@/lib/scene/store";
 import { StudioPromptComposer } from "./StudioPromptComposer";
+
+function createTimeoutCombinedSignal(
+  existing: AbortSignal | null | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error("Request timed out."));
+  }, timeoutMs);
+  const onParentAbort = () => controller.abort(existing?.reason);
+  if (existing) {
+    if (existing.aborted) {
+      controller.abort(existing.reason);
+    } else {
+      existing.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      existing?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
 
 export type AiAssistantPanelProps = {
   open: boolean;
@@ -46,6 +72,8 @@ type TurnPlanCard = {
   steps: string[];
   status: PlanStatus;
   undoCount: number;
+  preTurnDoc: SceneDocument | null;
+  preTurnBaselineDoc: SceneDocument | null;
 };
 
 function getSuggestionsForRoom(roomKind: string): string[] {
@@ -88,8 +116,7 @@ function isNotConfiguredError(error: Error | undefined): boolean {
   const msg = error.message.toLowerCase();
   return (
     msg.includes("ai_not_configured") ||
-    msg.includes("needs a server api key") ||
-    msg.includes("google_generative_ai_api_key") ||
+    msg.includes("being configured") ||
     msg.includes("503")
   );
 }
@@ -137,6 +164,11 @@ export function AiAssistantPanel({
   } | null>(null);
 
   const pendingAttachmentsRef = useRef<AiAttachment[]>([]);
+  const lastSubmittedRef = useRef<{
+    text: string;
+    attachments: AiAttachment[];
+    msgIndex: number;
+  } | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -144,8 +176,10 @@ export function AiAssistantPanel({
   const activeTurnBatchRef = useRef<{
     steps: string[];
     actions: Array<Extract<MappedAiAction, { ok: true }>>;
+    preTurnDoc: SceneDocument | null;
+    preTurnBaselineDoc: SceneDocument | null;
     flushTimer: ReturnType<typeof setTimeout> | null;
-  }>({ steps: [], actions: [], flushTimer: null });
+  }>({ steps: [], actions: [], preTurnDoc: null, preTurnBaselineDoc: null, flushTimer: null });
 
   const transport = useMemo(
     () =>
@@ -162,11 +196,16 @@ export function AiAssistantPanel({
           return payload;
         },
         fetch: async (url, init) => {
-          const res = await window.fetch(url, init);
-          if (res.status === 503) {
-            setNotConfigured(true);
+          const { signal, cleanup } = createTimeoutCombinedSignal(init?.signal, 45_000);
+          try {
+            const res = await window.fetch(url, { ...init, signal });
+            if (res.status === 503) {
+              setNotConfigured(true);
+            }
+            return res;
+          } finally {
+            cleanup();
           }
-          return res;
         },
       }),
     [store],
@@ -218,6 +257,13 @@ export function AiAssistantPanel({
       if (isNotConfiguredError(err)) {
         setNotConfigured(true);
       }
+      const last = lastSubmittedRef.current;
+      if (last) {
+        setInput((prev) => (prev.trim().length > 0 ? prev : last.text));
+        if (last.attachments.length > 0) {
+          setAttachments((prev) => (prev.length > 0 ? prev : last.attachments));
+        }
+      }
     },
     onToolCall: ({ toolCall }) => {
       if (toolCall.dynamic) return;
@@ -266,6 +312,11 @@ export function AiAssistantPanel({
         }
 
         const batch = activeTurnBatchRef.current;
+        if (!batch.preTurnDoc) {
+          const curState = store.getState();
+          batch.preTurnDoc = structuredClone(curState.doc);
+          batch.preTurnBaselineDoc = structuredClone(curState.baselineDoc);
+        }
         batch.steps.push(mapped.summary);
         batch.actions.push(mapped);
         setPendingPlan({ steps: [...batch.steps], actions: [...batch.actions] });
@@ -274,20 +325,29 @@ export function AiAssistantPanel({
         batch.flushTimer = setTimeout(() => {
           const toRun = [...batch.actions];
           const steps = [...batch.steps];
+          const preTurnDoc = batch.preTurnDoc;
+          const preTurnBaselineDoc = batch.preTurnBaselineDoc;
           batch.actions = [];
           batch.steps = [];
+          batch.preTurnDoc = null;
+          batch.preTurnBaselineDoc = null;
           batch.flushTimer = null;
 
           const undoCount = applyActionsAtomically(toRun);
-          const planId = `plan_${Date.now().toString(36)}`;
           setPendingPlan(null);
+          if (undoCount <= 0) {
+            return;
+          }
+          const planId = `plan_${Date.now().toString(36)}`;
           setPlansByMessageId((prev) => ({
             ...prev,
             [planId]: {
               id: planId,
               steps,
               status: "applied",
-              undoCount: Math.max(1, undoCount),
+              undoCount,
+              preTurnDoc,
+              preTurnBaselineDoc,
             },
           }));
         }, 45);
@@ -350,6 +410,11 @@ export function AiAssistantPanel({
       }
 
       pendingAttachmentsRef.current = currentAttachments;
+      lastSubmittedRef.current = {
+        text: trimmed,
+        attachments: currentAttachments,
+        msgIndex: nextUserMsgIdx,
+      };
       setInput("");
       setAttachments([]);
       try {
@@ -357,6 +422,16 @@ export function AiAssistantPanel({
       } catch (err) {
         if (err instanceof Error && isNotConfiguredError(err)) {
           setNotConfigured(true);
+        }
+        // Preserve prompt and attached images so the user never loses work
+        setInput(trimmed);
+        setAttachments(currentAttachments);
+        if (currentAttachments.length > 0) {
+          setSentAttachmentsByIndex((prev) => {
+            const next = { ...prev };
+            delete next[nextUserMsgIdx];
+            return next;
+          });
         }
       } finally {
         pendingAttachmentsRef.current = [];
@@ -375,11 +450,29 @@ export function AiAssistantPanel({
 
   const handleUndoPlan = (planId: string) => {
     const plan = plansByMessageId[planId];
-    if (!plan || plan.status === "undone") return;
-    const state = store.getState();
-    for (let i = 0; i < plan.undoCount; i++) {
-      state.undo();
-    }
+    if (!plan || plan.status === "undone" || !plan.preTurnDoc) return;
+    const restored = structuredClone(plan.preTurnDoc);
+    const restoredBaseline = plan.preTurnBaselineDoc
+      ? structuredClone(plan.preTurnBaselineDoc)
+      : undefined;
+    store.setState((s) => ({
+      doc: restored,
+      baselineDoc: restoredBaseline ?? s.baselineDoc,
+      compareMode: false,
+      roomSnapshotsById: {
+        ...s.roomSnapshotsById,
+        [restored.room.id]: structuredClone(restored),
+      },
+      past: [
+        ...s.past,
+        { doc: structuredClone(s.doc), baselineDoc: structuredClone(s.baselineDoc) },
+      ].slice(-50),
+      future: [],
+      fitWarnings: runSpatialFitCheck(restored),
+      lastNotice: "Restored room before AI update",
+      lastNoticeKind: "info",
+    }));
+    store.getState().persistToStorage();
     setPlansByMessageId((prev) => ({
       ...prev,
       [planId]: { ...plan, status: "undone" },
@@ -628,14 +721,16 @@ export function AiAssistantPanel({
                   <Check size={14} aria-hidden="true" />
                   <span>Keep</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleUndoPlan(plan.id)}
-                  className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors ${glass.divider} ${glass.inactivePill}`}
-                >
-                  <Undo2 size={14} aria-hidden="true" />
-                  <span>Undo</span>
-                </button>
+                {plan.preTurnDoc && plan.undoCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleUndoPlan(plan.id)}
+                    className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors ${glass.divider} ${glass.inactivePill}`}
+                  >
+                    <Undo2 size={14} aria-hidden="true" />
+                    <span>Undo</span>
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -663,13 +758,11 @@ export function AiAssistantPanel({
               <AlertCircle size={16} className="mt-0.5 shrink-0 text-[#C89B54]" aria-hidden="true" />
               <div className="space-y-1">
                 <p className={`font-medium ${glass.heading}`}>
-                  Design Assistant is waiting for its server API key
+                  Design Assistant is temporarily unavailable
                 </p>
                 <p className={glass.muted}>
-                  Add <code className="font-mono text-[11px]">GOOGLE_GENERATIVE_AI_API_KEY</code>,{" "}
-                  <code className="font-mono text-[11px]">OPENAI_API_KEY</code>, or{" "}
-                  <code className="font-mono text-[11px]">ANTHROPIC_API_KEY</code> to your server
-                  environment, then retry your message.
+                  Our studio assistant is currently offline while service settings are being
+                  completed. You can keep designing manually or try again shortly.
                 </p>
               </div>
             </div>
@@ -684,8 +777,8 @@ export function AiAssistantPanel({
             }`}
           >
             <p className="leading-snug">
-              {/api key/i.test(error.message ?? "")
-                ? "The AI API key configured on this deployment is invalid. Update GOOGLE_GENERATIVE_AI_API_KEY in Vercel Environment Variables and redeploy."
+              {/api key|unavailable/i.test(error.message ?? "")
+                ? "The Design Assistant is temporarily unavailable right now. Please try again shortly."
                 : "Could not reach the assistant right now. Check your connection and try again."}
             </p>
             <button

@@ -313,6 +313,48 @@ function describeFacingDirection(rotationY: number): string {
   return "Angled South-West";
 }
 
+function parseDimsNumbers(label: string | null | undefined): number[] {
+  if (!label) return [];
+  const matches = label.match(/\d+(?:\.\d+)?/g);
+  if (!matches) return [];
+  return matches.slice(0, 3).map(Number).filter((n) => Number.isFinite(n));
+}
+
+function parseAreaSqmFromLabel(label: string | null | undefined): number | null {
+  if (!label) return null;
+  const match = label.match(/(\d+(?:\.\d+)?)\s*m(?:²|\^?2)\b/i);
+  if (!match) return null;
+  const val = Number(match[1]);
+  return Number.isFinite(val) ? val : null;
+}
+
+function computePolygonMetrics(
+  pts: ReadonlyArray<{ xM: number; zM: number }>,
+): { wallCount: number; areaSqm: number; wallLengths: number[] } {
+  let area2 = 0;
+  const wallLengths: number[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    area2 += a.xM * b.zM - b.xM * a.zM;
+    wallLengths.push(Math.hypot(b.xM - a.xM, b.zM - a.zM));
+  }
+  return {
+    wallCount: pts.length,
+    areaSqm: Math.abs(area2) / 2,
+    wallLengths,
+  };
+}
+
+function isValidPreviewImageDataUrl(url: string | undefined | null): url is string {
+  return (
+    typeof url === "string" &&
+    url.length >= 24 &&
+    url.length <= 450_000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(url)
+  );
+}
+
 function readLiveSceneDoc(): SceneDocument | null {
   if (typeof window === "undefined") return null;
   try {
@@ -411,8 +453,9 @@ export function ConsultForm({
   const [dossierOpen, setDossierOpen] = useState(false);
   const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "submitting" | "success" | "partial" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  const [savedEnquiryId, setSavedEnquiryId] = useState<string | null>(null);
 
   const activeRoomPack = useMemo(
     () => (activeDesign ? getRoomPack(activeDesign.roomId) : null),
@@ -528,11 +571,71 @@ export function ConsultForm({
 
   // Compute live narrative straight from the active 3D SceneDocument whenever the cached brief is stale
   const currentRoomName = liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "";
-  const staleRoomMismatch = Boolean(
-    roomBrief &&
-      currentRoomName &&
-      !roomBrief.narrative.toLowerCase().includes(currentRoomName.toLowerCase()),
-  );
+  const staleRoomMismatch = useMemo(() => {
+    if (!roomBrief) return false;
+    const combinedText = `${roomBrief.headline} ${roomBrief.narrative}`.toLowerCase();
+
+    // 1. Room name mismatch
+    if (currentRoomName && !combinedText.includes(currentRoomName.toLowerCase())) {
+      return true;
+    }
+
+    // 2. Dimensions mismatch (when both live dims and cached brief dimsLabel are present)
+    if (liveDimsDisplay && roomBrief.dimsLabel) {
+      const liveNums = parseDimsNumbers(liveDimsDisplay);
+      const briefNums = parseDimsNumbers(roomBrief.dimsLabel);
+      const compareCount = Math.min(liveNums.length, briefNums.length);
+      for (let i = 0; i < compareCount; i++) {
+        if (Math.abs(liveNums[i]! - briefNums[i]!) > 0.05) {
+          return true;
+        }
+      }
+      const liveArea = parseAreaSqmFromLabel(liveDimsDisplay);
+      const briefArea = parseAreaSqmFromLabel(roomBrief.dimsLabel);
+      if (liveArea !== null && briefArea !== null && Math.abs(liveArea - briefArea) > 0.5) {
+        return true;
+      }
+    }
+
+    // 3. Theme mismatch (skip generic neutral/bespoke defaults)
+    const themeName = resolvedTheme?.name?.trim();
+    if (themeName) {
+      const lowerTheme = themeName.toLowerCase();
+      if (lowerTheme !== "neutral" && lowerTheme !== "bespoke") {
+        const themeWords = lowerTheme
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length > 2 && w !== "the" && w !== "and");
+        if (themeWords.length > 0 && !themeWords.some((word) => combinedText.includes(word))) {
+          return true;
+        }
+      }
+    }
+
+    // 4. Custom polygon / sketch updates newer than the cached brief
+    if (liveSceneDoc?.room.customPolygon && liveSceneDoc.room.customPolygon.length >= 3) {
+      const { areaSqm } = computePolygonMetrics(liveSceneDoc.room.customPolygon);
+      const briefArea = parseAreaSqmFromLabel(roomBrief.dimsLabel);
+      if (briefArea !== null && Math.abs(areaSqm - briefArea) > 0.75) {
+        return true;
+      }
+    }
+    if (floorPlanSketch?.updatedAt && roomBrief.generatedAt) {
+      const sketchMs = Date.parse(floorPlanSketch.updatedAt);
+      const briefMs = Date.parse(roomBrief.generatedAt);
+      if (Number.isFinite(sketchMs) && Number.isFinite(briefMs) && sketchMs > briefMs) {
+        return true;
+      }
+    }
+
+    return false;
+  }, [
+    currentRoomName,
+    floorPlanSketch?.updatedAt,
+    liveDimsDisplay,
+    liveSceneDoc?.room.customPolygon,
+    resolvedTheme?.name,
+    roomBrief,
+  ]);
 
   const activeBriefNarrative = useMemo(() => {
     if (roomBrief && !staleRoomMismatch) return roomBrief.narrative;
@@ -688,6 +791,7 @@ export function ConsultForm({
     e.preventDefault();
     setStatus("submitting");
     setErrorMsg("");
+    setSavedEnquiryId(null);
 
     const formData = new FormData(e.currentTarget);
     const rawMessage = String(formData.get("message") ?? "");
@@ -753,6 +857,17 @@ export function ConsultForm({
             };
           })
       : undefined;
+    const liveCustomPolygon =
+      liveDoc?.room.customPolygon && liveDoc.room.customPolygon.length >= 3
+        ? liveDoc.room.customPolygon.slice(0, 24).map((p) => ({
+            xM: Math.round(p.xM * 100) / 100,
+            zM: Math.round(p.zM * 100) / 100,
+          }))
+        : undefined;
+    const livePolygonMetrics = liveCustomPolygon
+      ? computePolygonMetrics(liveCustomPolygon)
+      : null;
+
     const liveChangesMadeList = [
       ...(liveDimsDisplay
         ? [
@@ -763,6 +878,18 @@ export function ConsultForm({
             },
           ]
         : []),
+      ...(livePolygonMetrics
+        ? [
+            {
+              item: "Custom Polygon Footprint",
+              area: `${livePolygonMetrics.wallCount} walls (${livePolygonMetrics.areaSqm.toFixed(1)} m²)`,
+              detail: livePolygonMetrics.wallLengths
+                .map((len, idx) => `W${idx + 1}: ${len.toFixed(2)} m`)
+                .join(" · ")
+                .slice(0, 180),
+            },
+          ]
+        : []),
       ...(floorPlanSketch && floorPlanSketch.walls.length > 0
         ? [
             {
@@ -770,16 +897,17 @@ export function ConsultForm({
               area: `${floorPlanSketch.walls.length} walls (${floorPlanSketch.areaSqm.toFixed(1)} m²)`,
               detail: floorPlanSketch.walls
                 .map((w) => `${w.label}: ${w.lengthM.toFixed(2)} m`)
-                .join(" · "),
+                .join(" · ")
+                .slice(0, 180),
             },
           ]
         : []),
       ...bespokePicks.slice(0, 36).map((p) => ({
-        item: p.title,
-        area: p.zoneLabel || (p.focusKind === "surface" ? "Room surface" : "Furniture"),
-        detail: p.materialSummary || "Customised in 3D Studio",
+        item: p.title.slice(0, 100),
+        area: (p.zoneLabel || (p.focusKind === "surface" ? "Room surface" : "Furniture")).slice(0, 60),
+        detail: (p.materialSummary || "Customised in 3D Studio").slice(0, 180),
       })),
-    ];
+    ].slice(0, 40);
     const liveChangesMade = liveChangesMadeList.length > 0 ? liveChangesMadeList : undefined;
     const liveLightingDetail = liveDoc
       ? (() => {
@@ -820,27 +948,36 @@ export function ConsultForm({
       message: composedMessage,
       designId: design?.id,
       roomBrief:
-        roomBrief && !staleRoomMismatch
+        roomBrief && !staleRoomMismatch && roomBrief.narrative.trim().length >= 10
           ? {
-              headline: roomBrief.headline,
-              narrative: roomBrief.narrative,
-              teamHighlights: roomBrief.teamHighlights.slice(0, 8),
+              headline: roomBrief.headline.trim().slice(0, 160),
+              narrative: roomBrief.narrative.trim().slice(0, 1800),
+              teamHighlights: roomBrief.teamHighlights
+                .map((h) => h.trim().slice(0, 200))
+                .filter(Boolean)
+                .slice(0, 8),
               source: roomBrief.source,
-              dimsLabel: liveDimsLabel ?? roomBrief.dimsLabel,
+              dimsLabel: (liveDimsLabel ?? roomBrief.dimsLabel)?.trim().slice(0, 80),
               snapshotCount: displayedSnapshots.length || roomBrief.snapshotCount,
               captureKind: roomBrief.captureKind,
             }
-          : activeBriefNarrative
+          : activeBriefNarrative && activeBriefNarrative.trim().length >= 10
             ? {
-                headline: `${liveDoc?.room.name ?? activeRoomPack?.name ?? "3D Studio Room"}${resolvedTheme ? ` · ${resolvedTheme.name}` : ""}`,
-                narrative: activeBriefNarrative,
+                headline: `${liveDoc?.room.name ?? activeRoomPack?.name ?? "3D Studio Room"}${resolvedTheme ? ` · ${resolvedTheme.name}` : ""}`
+                  .trim()
+                  .slice(0, 160),
+                narrative: activeBriefNarrative.trim().slice(0, 1800),
                 teamHighlights: liveBespokePicks
-                  .slice(0, 8)
-                  .map((p) => `${p.title}: ${p.materialSummary}`),
-                source: "template" as const,
-                dimsLabel: liveDimsLabel,
+                  .map((p) => `${p.title}: ${p.materialSummary}`.trim().slice(0, 200))
+                  .filter(Boolean)
+                  .slice(0, 8),
+                source: "studio-spec" as const,
+                dimsLabel: liveDimsLabel?.trim().slice(0, 80),
                 snapshotCount: displayedSnapshots.length,
-                captureKind: "snapshot" as const,
+                captureKind:
+                  displayedSnapshots.length > 1
+                    ? ("full-sweep" as const)
+                    : ("single-angle" as const),
               }
             : undefined,
       studioSpec:
@@ -852,7 +989,8 @@ export function ConsultForm({
           ? {
               roomName: liveDoc?.room.name ?? activeRoomPack?.name,
               houseType: houseTypeLabel,
-              dimsLabel: liveDimsLabel,
+              dimsLabel: liveDimsLabel?.trim().slice(0, 90),
+              customPolygon: liveCustomPolygon,
               themeName: resolvedTheme?.name,
               mode: liveDoc?.mode ?? activeDesign?.mode,
               lightingLabel: activeDesign ? copy.viz.lights[activeDesign.lighting.preset] : undefined,
@@ -879,19 +1017,31 @@ export function ConsultForm({
           : undefined,
       previewImages: (() => {
         const list =
-          displayedSnapshots.length > 0 ? selectDiverseEmailPreviews(displayedSnapshots) : [];
-        if (floorPlanSketch?.imageDataUrl) {
+          displayedSnapshots.length > 0
+            ? selectDiverseEmailPreviews(displayedSnapshots).filter((entry) =>
+                isValidPreviewImageDataUrl(entry.dataUrl),
+              )
+            : [];
+        if (floorPlanSketch?.imageDataUrl && isValidPreviewImageDataUrl(floorPlanSketch.imageDataUrl)) {
           const sketchEntry = {
-            label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`,
+            label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`.slice(
+              0,
+              80,
+            ),
             dataUrl: floorPlanSketch.imageDataUrl,
           };
           return [sketchEntry, ...list].slice(0, 5);
         }
         return list.length > 0 ? list : undefined;
       })(),
-      customArtwork: customArtUrl
-        ? { label: "Client Uploaded Artwork", src: customArtUrl }
-        : undefined,
+      customArtwork:
+        customArtUrl &&
+        customArtUrl.length <= 550_000 &&
+        (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(customArtUrl) ||
+          /^\/images\//i.test(customArtUrl) ||
+          /^https:\/\//i.test(customArtUrl))
+          ? { label: "Client Uploaded Artwork", src: customArtUrl }
+          : undefined,
       consent: formData.get("consent") === "on",
       website: String(formData.get("website") ?? ""),
       turnstileToken: "pending-turnstile-widget",
@@ -903,11 +1053,22 @@ export function ConsultForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const body = (await res.json().catch(() => null)) as {
+        error?: string;
+        id?: string;
+        emailStatus?: "sent" | "failed";
+      } | null;
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
         throw new Error(body?.error ?? copy.contact.error);
       }
-      setStatus("success");
+      if (body?.id) {
+        setSavedEnquiryId(body.id);
+      }
+      if (body?.emailStatus === "failed") {
+        setStatus("partial");
+      } else {
+        setStatus("success");
+      }
     } catch (err) {
       setStatus("error");
       setErrorMsg(err instanceof Error ? err.message : copy.contact.error);
@@ -1496,7 +1657,35 @@ export function ConsultForm({
               className="rounded-lg border border-[#2F6B4F]/25 bg-[#2F6B4F]/10 p-4 text-sm text-[#2F6B4F] [[data-appearance=burgundy]_&]:border-[#52B788]/35 [[data-appearance=burgundy]_&]:bg-[#1B4332]/45 [[data-appearance=burgundy]_&]:text-[#B7E4C7]"
             >
               {copy.contact.success}
+              {savedEnquiryId ? ` (Ref: ${savedEnquiryId})` : ""}
             </p>
+          ) : null}
+          {status === "partial" ? (
+            <div
+              role="alert"
+              className="space-y-3 rounded-lg border border-[#C89B54]/45 bg-[#FAF4E8] p-4 text-sm text-[#3E2A14] [[data-appearance=burgundy]_&]:border-[#E3C27A]/40 [[data-appearance=burgundy]_&]:bg-[#3D2411]/55 [[data-appearance=burgundy]_&]:text-[#F8E5B8]"
+            >
+              <p className="font-medium">
+                We saved your consultation request
+                {savedEnquiryId ? ` (Ref: ${savedEnquiryId})` : ""}, but our email notification
+                could not be delivered automatically right now.
+              </p>
+              <p className="text-xs leading-relaxed opacity-90">
+                Please tap WhatsApp below to reach the studio immediately, or submit again in a
+                moment.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <WhatsAppButton e164={whatsappE164} variant="light" />
+                {siteConfig.email ? (
+                  <a
+                    href={`mailto:${siteConfig.email}`}
+                    className="text-xs font-medium underline underline-offset-4"
+                  >
+                    Email {siteConfig.email}
+                  </a>
+                ) : null}
+              </div>
+            </div>
           ) : null}
           {status === "error" ? (
             <p

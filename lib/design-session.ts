@@ -152,18 +152,37 @@ function subscribeFullSnapshots(cb: () => void) {
   };
 }
 
+function lsGet(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function lsSet(key: string, val: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (val === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, val);
+    emitChange();
+  } catch {
+    // Storage blocked or quota exceeded.
+  }
+}
+
 let cachedActiveRaw: string | null = null;
 let cachedActiveVal: DesignState | null = null;
 
 function getActiveSnapshot(): DesignState | null {
-  if (typeof window === "undefined") return null;
+  const raw = lsGet(ACTIVE_KEY);
+  if (!raw) return ((cachedActiveRaw = null), (cachedActiveVal = null));
+  if (raw === cachedActiveRaw) return cachedActiveVal;
   try {
-    const raw = window.localStorage.getItem(ACTIVE_KEY);
-    if (!raw) return null;
-    if (raw === cachedActiveRaw) return cachedActiveVal;
-    cachedActiveRaw = raw;
-    cachedActiveVal = JSON.parse(raw) as DesignState;
-    return cachedActiveVal;
+    const p = JSON.parse(raw) as DesignState | null;
+    if (!p || typeof p.roomId !== "string" || !p.slots || typeof p.slots !== "object") return null;
+    return ((cachedActiveRaw = raw), (cachedActiveVal = p));
   } catch {
     return null;
   }
@@ -173,37 +192,25 @@ let cachedSavedRaw: string | null = null;
 let cachedSavedVal: SavedDesignSummary[] = EMPTY_SAVED;
 
 function getSavedSnapshot(): SavedDesignSummary[] {
-  if (typeof window === "undefined") return EMPTY_SAVED;
+  const raw = lsGet(SAVED_KEY);
+  if (!raw) return ((cachedSavedRaw = null), (cachedSavedVal = EMPTY_SAVED));
+  if (raw === cachedSavedRaw) return cachedSavedVal;
   try {
-    const raw = window.localStorage.getItem(SAVED_KEY);
-    if (!raw) return EMPTY_SAVED;
-    if (raw === cachedSavedRaw) return cachedSavedVal;
-    cachedSavedRaw = raw;
-    cachedSavedVal = JSON.parse(raw) as SavedDesignSummary[];
-    return cachedSavedVal;
+    const p: unknown = JSON.parse(raw);
+    if (!Array.isArray(p)) return EMPTY_SAVED;
+    return ((cachedSavedRaw = raw), (cachedSavedVal = p as SavedDesignSummary[]));
   } catch {
     return EMPTY_SAVED;
   }
 }
 
 function getAppearanceSnapshot(): AppearanceMode {
-  if (typeof window === "undefined") return "ivory";
-  try {
-    const raw = window.localStorage.getItem(APPEARANCE_KEY);
-    return raw === "burgundy" ? "burgundy" : "ivory";
-  } catch {
-    return "ivory";
-  }
+  return lsGet(APPEARANCE_KEY) === "burgundy" ? "burgundy" : "ivory";
 }
 
 function getCustomArtSnapshot(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_ART_KEY);
-    return raw && raw.length > 0 ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = lsGet(CUSTOM_ART_KEY);
+  return raw && raw.length > 0 ? raw : null;
 }
 
 let cachedSnapshotsRaw: string | null = null;
@@ -211,48 +218,35 @@ let cachedSnapshotsVal: RoomSnapshot[] = EMPTY_SNAPSHOTS;
 
 function isRoomSnapshot(value: unknown): value is RoomSnapshot {
   if (!value || typeof value !== "object") return false;
-  const rec = value as Record<string, unknown>;
-  if (
-    typeof rec.viewpointId !== "string" ||
-    typeof rec.label !== "string" ||
-    typeof rec.dataUrl !== "string" ||
-    typeof rec.capturedAt !== "string"
-  ) {
-    return false;
-  }
-  if (
-    rec.category !== undefined &&
-    (typeof rec.category !== "string" || !VALID_SNAPSHOT_CATEGORIES.has(rec.category))
-  ) {
-    return false;
-  }
-  return true;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.viewpointId === "string" &&
+    typeof r.label === "string" &&
+    typeof r.dataUrl === "string" &&
+    typeof r.capturedAt === "string" &&
+    (r.category === undefined || (typeof r.category === "string" && VALID_SNAPSHOT_CATEGORIES.has(r.category)))
+  );
 }
 
 function getRoomSnapshotsSnapshot(): RoomSnapshot[] {
-  if (typeof window === "undefined") return EMPTY_SNAPSHOTS;
+  const raw = lsGet(SNAPSHOTS_KEY);
+  if (!raw) return ((cachedSnapshotsRaw = null), (cachedSnapshotsVal = EMPTY_SNAPSHOTS));
+  if (raw === cachedSnapshotsRaw) return cachedSnapshotsVal;
   try {
-    const raw = window.localStorage.getItem(SNAPSHOTS_KEY);
-    if (!raw) {
-      cachedSnapshotsRaw = null;
-      cachedSnapshotsVal = EMPTY_SNAPSHOTS;
-      return EMPTY_SNAPSHOTS;
-    }
-    if (raw === cachedSnapshotsRaw) return cachedSnapshotsVal;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return EMPTY_SNAPSHOTS;
-    const valid = parsed.filter(isRoomSnapshot);
-    cachedSnapshotsRaw = raw;
-    cachedSnapshotsVal = valid.length > 0 ? valid : EMPTY_SNAPSHOTS;
-    return cachedSnapshotsVal;
+    const p: unknown = JSON.parse(raw);
+    if (!Array.isArray(p)) return EMPTY_SNAPSHOTS;
+    const valid = p.filter(isRoomSnapshot);
+    return ((cachedSnapshotsRaw = raw), (cachedSnapshotsVal = valid.length > 0 ? valid : EMPTY_SNAPSHOTS));
   } catch {
     return EMPTY_SNAPSHOTS;
   }
 }
 
 function getFullRoomSnapshotsSnapshot(): RoomSnapshot[] {
-  const fromVault = vaultModuleCache ? vaultModuleCache.getCachedVaultSnapshots() : EMPTY_SNAPSHOTS;
-  if (fromVault.length > 0) return fromVault;
+  if (vaultModuleCache) {
+    const v = vaultModuleCache.getCachedVaultSnapshots();
+    if (v.length > 0 || vaultModuleCache.isVaultHydrated()) return v;
+  }
   return getRoomSnapshotsSnapshot();
 }
 
@@ -260,42 +254,24 @@ let cachedNotesRaw: string | null = null;
 let cachedNotesVal = "";
 
 function getDesignBriefNotesSnapshot(): string {
-  if (typeof window === "undefined") return "";
-  try {
-    const raw = window.localStorage.getItem(NOTES_KEY);
-    if (!raw) {
-      cachedNotesRaw = null;
-      cachedNotesVal = "";
-      return "";
-    }
-    if (raw === cachedNotesRaw) return cachedNotesVal;
-    cachedNotesRaw = raw;
-    cachedNotesVal = raw;
-    return cachedNotesVal;
-  } catch {
-    return "";
-  }
+  const raw = lsGet(NOTES_KEY);
+  if (!raw) return ((cachedNotesRaw = null), (cachedNotesVal = ""));
+  if (raw === cachedNotesRaw) return cachedNotesVal;
+  return ((cachedNotesRaw = raw), (cachedNotesVal = raw));
 }
 
 let cachedPreferencesRaw: string | null = null;
 let cachedPreferencesVal: string[] = EMPTY_PREFERENCES;
 
 function getCustomerPreferencesSnapshot(): string[] {
-  if (typeof window === "undefined") return EMPTY_PREFERENCES;
+  const raw = lsGet(PREFERENCES_KEY);
+  if (!raw) return ((cachedPreferencesRaw = null), (cachedPreferencesVal = EMPTY_PREFERENCES));
+  if (raw === cachedPreferencesRaw) return cachedPreferencesVal;
   try {
-    const raw = window.localStorage.getItem(PREFERENCES_KEY);
-    if (!raw) {
-      cachedPreferencesRaw = null;
-      cachedPreferencesVal = EMPTY_PREFERENCES;
-      return EMPTY_PREFERENCES;
-    }
-    if (raw === cachedPreferencesRaw) return cachedPreferencesVal;
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return EMPTY_PREFERENCES;
-    const valid = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-    cachedPreferencesRaw = raw;
-    cachedPreferencesVal = valid.length > 0 ? valid : EMPTY_PREFERENCES;
-    return cachedPreferencesVal;
+    const p: unknown = JSON.parse(raw);
+    if (!Array.isArray(p)) return EMPTY_PREFERENCES;
+    const valid = p.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+    return ((cachedPreferencesRaw = raw), (cachedPreferencesVal = valid.length > 0 ? valid : EMPTY_PREFERENCES));
   } catch {
     return EMPTY_PREFERENCES;
   }
@@ -373,55 +349,27 @@ export function addSavedDesign(summary: SavedDesignSummary) {
 }
 
 export function removeSavedDesign(id: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    const next = getSavedSnapshot().filter((d) => d.id !== id);
-    window.localStorage.setItem(SAVED_KEY, JSON.stringify(next));
-    emitChange();
-  } catch {
-    // Ignore storage failures.
-  }
+  lsSet(SAVED_KEY, JSON.stringify(getSavedSnapshot().filter((d) => d.id !== id)));
 }
 
 export function replaceSavedDesigns(list: SavedDesignSummary[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    const bounded = list.slice(0, 20).map((item, idx) =>
-      idx < 6
-        ? {
-            ...item,
-            snapshots: item.snapshots ? pickLocalPreviewSnapshots(item.snapshots) : undefined,
-          }
-        : { ...item, snapshots: item.snapshots ? item.snapshots.slice(0, 1) : undefined },
-    );
-    window.localStorage.setItem(SAVED_KEY, JSON.stringify(bounded));
-    emitChange();
-  } catch {
-    // Ignore storage failures.
-  }
+  const bounded = list.slice(0, 20).map((item, idx) =>
+    idx < 6
+      ? {
+          ...item,
+          snapshots: item.snapshots ? pickLocalPreviewSnapshots(item.snapshots) : undefined,
+        }
+      : { ...item, snapshots: item.snapshots ? item.snapshots.slice(0, 1) : undefined },
+  );
+  lsSet(SAVED_KEY, JSON.stringify(bounded));
 }
 
 export function setAppearanceMode(mode: AppearanceMode) {
-  try {
-    window.localStorage.setItem(APPEARANCE_KEY, mode);
-    emitChange();
-  } catch {
-    // Ignore storage failures.
-  }
+  lsSet(APPEARANCE_KEY, mode);
 }
 
 export function setCustomArtUrl(dataUrl: string | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (dataUrl && dataUrl.trim().length > 0) {
-      window.localStorage.setItem(CUSTOM_ART_KEY, dataUrl);
-    } else {
-      window.localStorage.removeItem(CUSTOM_ART_KEY);
-    }
-    emitChange();
-  } catch {
-    // Storage blocked or quota exceeded; fail silently.
-  }
+  lsSet(CUSTOM_ART_KEY, dataUrl && dataUrl.trim().length > 0 ? dataUrl : null);
 }
 
 export function saveRoomSnapshots(snapshots: RoomSnapshot[]): void {
@@ -448,46 +396,35 @@ export function saveRoomSnapshots(snapshots: RoomSnapshot[]): void {
 }
 
 export function clearRoomSnapshots(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(SNAPSHOTS_KEY);
-  } catch {
-    // Storage blocked; fail silently.
-  }
   cachedSnapshotsRaw = null;
   cachedSnapshotsVal = EMPTY_SNAPSHOTS;
-  emitChange();
+  lsSet(SNAPSHOTS_KEY, null);
 }
 
 /**
  * Persists all 40+ views into the IndexedDB vault, updates the reactive cache,
  * and mirrors the first 4 key views into localStorage for instant synchronous preview.
  */
+function syncLocalPreviews(list: RoomSnapshot[]): void {
+  if (list.length === 0) clearRoomSnapshots();
+  else saveRoomSnapshots(pickLocalPreviewSnapshots(list));
+}
+
 export async function saveFullRoomSnapshots(snapshots: RoomSnapshot[]): Promise<void> {
   const clean = snapshots.filter(isRoomSnapshot);
   const mod = await loadVaultModule();
-  await mod.persistVaultSnapshots(clean);
-  if (clean.length === 0) {
-    clearRoomSnapshots();
-  } else {
-    saveRoomSnapshots(pickLocalPreviewSnapshots(clean));
-  }
+  if (await mod.persistVaultSnapshots(clean)) syncLocalPreviews(clean);
 }
 
 /**
  * Appends a newly snapped custom 3D angle to the IndexedDB vault and returns the updated list.
  */
 export async function appendRoomSnapshot(snap: RoomSnapshot): Promise<RoomSnapshot[]> {
-  if (!isRoomSnapshot(snap)) {
-    return getFullRoomSnapshotsSnapshot();
-  }
+  if (!isRoomSnapshot(snap)) return getFullRoomSnapshotsSnapshot();
   const mod = await loadVaultModule();
-  const loaded = await mod.loadVaultSnapshots();
-  const base = loaded.length > 0 ? loaded : getRoomSnapshotsSnapshot();
-  const filtered = base.filter((existing) => existing.viewpointId !== snap.viewpointId);
-  const next = [...filtered, snap];
-  await saveFullRoomSnapshots(next);
-  return next;
+  const r = await mod.appendVaultSnapshot(snap, getRoomSnapshotsSnapshot());
+  if (r.ok) syncLocalPreviews(r.snapshots);
+  return r.snapshots;
 }
 
 /**
@@ -495,55 +432,27 @@ export async function appendRoomSnapshot(snap: RoomSnapshot): Promise<RoomSnapsh
  */
 export async function removeRoomSnapshot(viewpointId: string): Promise<void> {
   const mod = await loadVaultModule();
-  const loaded = await mod.loadVaultSnapshots();
-  const base = loaded.length > 0 ? loaded : getRoomSnapshotsSnapshot();
-  const next = base.filter((existing) => existing.viewpointId !== viewpointId);
-  await saveFullRoomSnapshots(next);
+  const r = await mod.removeVaultSnapshot(viewpointId, getRoomSnapshotsSnapshot());
+  if (r.ok) syncLocalPreviews(r.snapshots);
 }
 
 export function setDesignBriefNotes(notes: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (notes.length > 0) {
-      window.localStorage.setItem(NOTES_KEY, notes);
-      cachedNotesRaw = notes;
-      cachedNotesVal = notes;
-    } else {
-      window.localStorage.removeItem(NOTES_KEY);
-      cachedNotesRaw = null;
-      cachedNotesVal = "";
-    }
-    emitChange();
-  } catch {
-    // Storage blocked; fail silently.
-  }
+  cachedNotesRaw = notes.length > 0 ? notes : null;
+  cachedNotesVal = notes;
+  lsSet(NOTES_KEY, cachedNotesRaw);
 }
 
 export function setCustomerPreferences(prefs: string[]): void {
-  if (typeof window === "undefined") return;
-  const deduped: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of prefs) {
-    const trimmed = raw.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    deduped.push(trimmed);
-  }
-
-  try {
-    if (deduped.length > 0) {
-      const serialized = JSON.stringify(deduped);
-      window.localStorage.setItem(PREFERENCES_KEY, serialized);
-      cachedPreferencesRaw = serialized;
-      cachedPreferencesVal = deduped;
-    } else {
-      window.localStorage.removeItem(PREFERENCES_KEY);
-      cachedPreferencesRaw = null;
-      cachedPreferencesVal = EMPTY_PREFERENCES;
-    }
-    emitChange();
-  } catch {
-    // Storage blocked; fail silently.
+  const deduped = [...new Set(prefs.map((r) => r.trim()).filter(Boolean))];
+  if (deduped.length > 0) {
+    const s = JSON.stringify(deduped);
+    cachedPreferencesRaw = s;
+    cachedPreferencesVal = deduped;
+    lsSet(PREFERENCES_KEY, s);
+  } else {
+    cachedPreferencesRaw = null;
+    cachedPreferencesVal = EMPTY_PREFERENCES;
+    lsSet(PREFERENCES_KEY, null);
   }
 }
 
@@ -720,41 +629,28 @@ let cachedBriefRaw: string | null = null;
 let cachedBriefVal: BespokeRoomBrief | null = null;
 
 function getBespokeRoomBriefSnapshot(): BespokeRoomBrief | null {
-  if (typeof window === "undefined") return null;
+  const raw = lsGet(ROOM_BRIEF_KEY);
+  if (!raw) return ((cachedBriefRaw = null), (cachedBriefVal = null));
+  if (raw === cachedBriefRaw) return cachedBriefVal;
   try {
-    const raw = window.localStorage.getItem(ROOM_BRIEF_KEY);
-    if (!raw) {
-      cachedBriefRaw = null;
-      cachedBriefVal = null;
-      return null;
-    }
-    if (raw === cachedBriefRaw) return cachedBriefVal;
-    const parsed = JSON.parse(raw) as Partial<BespokeRoomBrief>;
-    if (!parsed || typeof parsed.narrative !== "string") return null;
-    cachedBriefRaw = raw;
-    cachedBriefVal = parsed as BespokeRoomBrief;
-    return cachedBriefVal;
+    const p = JSON.parse(raw) as Partial<BespokeRoomBrief>;
+    if (!p || typeof p.narrative !== "string") return null;
+    return ((cachedBriefRaw = raw), (cachedBriefVal = p as BespokeRoomBrief));
   } catch {
     return null;
   }
 }
 
 export function saveBespokeRoomBrief(brief: BespokeRoomBrief | null): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (brief) {
-      const serialized = JSON.stringify(brief);
-      window.localStorage.setItem(ROOM_BRIEF_KEY, serialized);
-      cachedBriefRaw = serialized;
-      cachedBriefVal = brief;
-    } else {
-      window.localStorage.removeItem(ROOM_BRIEF_KEY);
-      cachedBriefRaw = null;
-      cachedBriefVal = null;
-    }
-    emitChange();
-  } catch {
-    // Storage blocked; fail silently.
+  if (brief) {
+    const s = JSON.stringify(brief);
+    cachedBriefRaw = s;
+    cachedBriefVal = brief;
+    lsSet(ROOM_BRIEF_KEY, s);
+  } else {
+    cachedBriefRaw = null;
+    cachedBriefVal = null;
+    lsSet(ROOM_BRIEF_KEY, null);
   }
 }
 
@@ -779,29 +675,12 @@ export function useHasLiveSnapshotCapturer(): boolean {
 }
 
 export function setBespokeEditCount(count: number): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (count <= 0) window.localStorage.removeItem(BESPOKE_COUNT_KEY);
-    else window.localStorage.setItem(BESPOKE_COUNT_KEY, String(count));
-    emitChange();
-  } catch {
-    // Storage blocked
-  }
+  lsSet(BESPOKE_COUNT_KEY, count <= 0 ? null : String(count));
 }
 
 function getHeaderBadgeCountSnapshot(): number {
-  if (typeof window === "undefined") return 0;
-  let edits = 0;
-  try {
-    edits = Number(window.localStorage.getItem(BESPOKE_COUNT_KEY) || "0") || 0;
-  } catch {
-    edits = 0;
-  }
-  return (
-    edits +
-    (vaultModuleCache ? vaultModuleCache.getCachedVaultSnapshots().length : getRoomSnapshotsSnapshot().length) +
-    (getCustomArtSnapshot() ? 1 : 0)
-  );
+  const edits = Number(lsGet(BESPOKE_COUNT_KEY) || "0") || 0;
+  return edits + getFullRoomSnapshotsSnapshot().length + (getCustomArtSnapshot() ? 1 : 0);
 }
 
 export function useMyDesignCount(): number {
