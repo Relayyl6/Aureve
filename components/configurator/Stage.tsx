@@ -29,10 +29,16 @@ import {
 import { getCachedVaultSnapshots } from "@/lib/snapshot-vault";
 import { useMotionLevel } from "@/lib/motion/useMotionLevel";
 import {
+  BRASS_HEX,
   GOLD_ACCENT_HEX,
+  ceilingAoTexture,
+  createAoPlaneGeometry,
+  floorAoTexture,
   getHighlightState,
   getLightingMood,
-  getProceduralTexture,
+  getProceduralPbrMaps,
+  wallAoTexture,
+  windowSunPoolTexture,
   type ProceduralTextureKind,
   type RoomTarget,
 } from "@/components/configurator/rooms/ProceduralMaterials";
@@ -83,7 +89,7 @@ const CANVAS_GL_CONFIG = {
   preserveDrawingBuffer: true,
   powerPreference: "high-performance" as const,
   toneMapping: THREE.ACESFilmicToneMapping,
-  toneMappingExposure: 1.15,
+  toneMappingExposure: 1.09,
   outputColorSpace: THREE.SRGBColorSpace,
 };
 
@@ -825,40 +831,77 @@ function AdaptiveRoomShell({
     textureKind: "plaster",
   });
 
-  const floorTex = useMemo(
+  const floorPbr = useMemo(
     () =>
-      getProceduralTexture(
+      getProceduralPbrMaps(
         floorStyle.textureKind,
         Math.max(1.5, widthM * 0.72),
         Math.max(1.5, depthM * 0.72),
       ),
     [floorStyle.textureKind, widthM, depthM],
   );
-  const wallTex = useMemo(
+  const wallPbr = useMemo(
     () =>
       doc.themeId === "bespoke" && wallStyle.textureKind === "plaster"
-        ? null
-        : getProceduralTexture(wallStyle.textureKind, Math.max(2, widthM * 0.55), 2),
+        ? { map: null, bumpMap: null, roughnessMap: null, bumpScale: 0 }
+        : getProceduralPbrMaps(wallStyle.textureKind, Math.max(2, widthM * 0.55), 2),
     [doc.themeId, wallStyle.textureKind, widthM],
   );
-  const featureTex = useMemo(
+  const featurePbr = useMemo(
     () =>
       doc.themeId === "bespoke" && featureStyle.textureKind === "plaster"
-        ? null
-        : getProceduralTexture(
+        ? { map: null, bumpMap: null, roughnessMap: null, bumpScale: 0 }
+        : getProceduralPbrMaps(
             featureStyle.textureKind,
             featureStyle.textureKind === "fluted" ? Math.max(4, widthM * 1.1) : Math.max(2, widthM * 0.55),
             featureStyle.textureKind === "fluted" ? 1 : 2,
           ),
     [doc.themeId, featureStyle.textureKind, widthM],
   );
-  const ceilingTex = useMemo(
+  const ceilingPbr = useMemo(
     () =>
       doc.themeId === "bespoke" && ceilingStyle.textureKind === "plaster"
-        ? null
-        : getProceduralTexture(ceilingStyle.textureKind, 3, 3),
+        ? { map: null, bumpMap: null, roughnessMap: null, bumpScale: 0 }
+        : getProceduralPbrMaps(ceilingStyle.textureKind, 3, 3),
     [doc.themeId, ceilingStyle.textureKind],
   );
+
+  // Baked architectural ambient-occlusion maps (channel = 1 / uv1) + AO-ready cached plane geometries
+  const floorAo = useMemo(() => floorAoTexture(), []);
+  const wallAo = useMemo(() => wallAoTexture(), []);
+  const ceilingAo = useMemo(() => ceilingAoTexture(), []);
+  const sunPoolTex = useMemo(() => windowSunPoolTexture(), []);
+
+  const floorPlaneGeo = useMemo(() => createAoPlaneGeometry(widthM, depthM), [widthM, depthM]);
+  const northSouthWallGeo = useMemo(() => createAoPlaneGeometry(widthM, heightM), [widthM, heightM]);
+  const eastWestWallGeo = useMemo(() => createAoPlaneGeometry(depthM, heightM), [depthM, heightM]);
+
+  const windowOpenings = useMemo(
+    () => doc.room.openings.filter((op) => op.kind === "window"),
+    [doc.room.openings],
+  );
+
+  // Architectural recessed downlight grid positions scaled cleanly to room dimensions
+  const downlightPositions = useMemo<Array<readonly [number, number]>>(() => {
+    const xOff = Math.max(0.75, widthM * 0.28);
+    const zOff = Math.max(0.65, depthM * 0.26);
+    if (widthM >= 4.8) {
+      return [
+        [-xOff, -zOff],
+        [0, -zOff],
+        [xOff, -zOff],
+        [-xOff, zOff],
+        [0, zOff],
+        [xOff, zOff],
+      ];
+    }
+    return [
+      [-xOff, -zOff],
+      [xOff, -zOff],
+      [-xOff, zOff],
+      [xOff, zOff],
+    ];
+  }, [widthM, depthM]);
 
   const ceilingMatId = (doc.room.surfaces.ceiling?.materialId ?? "").toLowerCase();
   const isTrayCeiling =
@@ -890,34 +933,112 @@ function AdaptiveRoomShell({
     },
   });
 
+  const sunPoolTint =
+    doc.lighting.preset === "golden"
+      ? "#FFD094"
+      : doc.lighting.preset === "evening"
+        ? "#9AB6DF"
+        : doc.lighting.preset === "night"
+          ? "#6E8BB8"
+          : "#FFF7E6";
+  const sunPoolOpacity =
+    doc.lighting.preset === "golden"
+      ? 0.24 * mood.daylightFactor
+      : doc.lighting.preset === "daylight"
+        ? 0.17 * mood.daylightFactor
+        : 0.08 * mood.daylightFactor;
+  const downlightGlow = Math.max(0.08, mood.ceilingEmissive * 1.15);
+
   return (
     <group name={`room__${doc.room.id}`}>
-      {/* Floor */}
+      {/* Floor — full paired PBR maps + baked wall-junction AO + realistic IBL wood/stone sheen */}
       <group name="surf__floor" {...bindSurface("floor")}>
-        <mesh position={[0, 0, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-          <planeGeometry args={[widthM, depthM]} />
+        <mesh
+          position={[0, 0, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          geometry={floorPlaneGeo}
+          receiveShadow
+        >
           <meshStandardMaterial
             key={`${doc.themeId}:floor:${floorStyle.textureKind}`}
             color={floorStyle.color}
-            map={floorTex}
+            map={floorPbr.map}
+            bumpMap={floorPbr.bumpMap}
+            bumpScale={floorPbr.bumpScale}
+            roughnessMap={floorPbr.roughnessMap}
+            aoMap={floorAo}
+            aoMapIntensity={0.62}
             roughness={floorStyle.roughness}
             metalness={floorStyle.metalness}
+            envMapIntensity={0.95}
             emissive={hFloor.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
             emissiveIntensity={hFloor.isSelected ? 0.12 : hFloor.isHovered ? 0.06 : 0}
           />
         </mesh>
       </group>
 
-      {/* North Feature Wall */}
+      {/* Natural sunlit window floor bounce pools & delicate volumetric sunbeams */}
+      {sunPoolTex && sunPoolOpacity > 0.015
+        ? windowOpenings.map((op) => {
+            const beamLen = Math.min(2.6, Math.max(1.4, (op.wall === "west" || op.wall === "east" ? widthM : depthM) * 0.44));
+            const beamW = Math.max(1.1, op.widthM * 1.06);
+            let px = 0;
+            let pz = 0;
+            let rotZ = 0;
+            if (op.wall === "west") {
+              px = -halfW + beamLen * 0.5 + 0.08;
+              pz = op.offsetM;
+              rotZ = Math.PI / 2;
+            } else if (op.wall === "east") {
+              px = halfW - beamLen * 0.5 - 0.08;
+              pz = op.offsetM;
+              rotZ = -Math.PI / 2;
+            } else if (op.wall === "north") {
+              px = op.offsetM;
+              pz = -halfD + beamLen * 0.5 + 0.08;
+              rotZ = 0;
+            } else {
+              px = op.offsetM;
+              pz = halfD - beamLen * 0.5 - 0.08;
+              rotZ = Math.PI;
+            }
+
+            return (
+              <mesh
+                key={`sunpool-${op.id}`}
+                position={[px, 0.003, pz]}
+                rotation={[-Math.PI / 2, 0, rotZ]}
+                raycast={() => null}
+              >
+                <planeGeometry args={[beamW, beamLen]} />
+                <meshBasicMaterial
+                  map={sunPoolTex}
+                  color={sunPoolTint}
+                  transparent
+                  opacity={sunPoolOpacity}
+                  blending={THREE.AdditiveBlending}
+                  depthWrite={false}
+                />
+              </mesh>
+            );
+          })
+        : null}
+
+      {/* North Feature Wall — paired PBR + corner/cove/floor AO */}
       <group name="surf__feature_wall" {...bindSurface("feature_wall")}>
-        <mesh position={[0, heightM / 2, -halfD]} receiveShadow>
-          <planeGeometry args={[widthM, heightM]} />
+        <mesh position={[0, heightM / 2, -halfD]} geometry={northSouthWallGeo} receiveShadow>
           <meshStandardMaterial
-            key={`${doc.themeId}:feature:${featureStyle.textureKind}:${featureTex ? "tex" : "plain"}`}
+            key={`${doc.themeId}:feature:${featureStyle.textureKind}:${featurePbr.map ? "tex" : "plain"}`}
             color={featureStyle.color}
-            map={featureTex}
+            map={featurePbr.map}
+            bumpMap={featurePbr.bumpMap}
+            bumpScale={featurePbr.bumpScale}
+            roughnessMap={featurePbr.roughnessMap}
+            aoMap={wallAo}
+            aoMapIntensity={0.56}
             roughness={featureStyle.roughness}
             metalness={featureStyle.metalness}
+            envMapIntensity={0.75}
             emissive={hFeature.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
             emissiveIntensity={hFeature.isSelected ? 0.12 : hFeature.isHovered ? 0.06 : 0}
           />
@@ -930,11 +1051,14 @@ function AdaptiveRoomShell({
                 <mesh
                   key={idx}
                   position={[bx, heightM / 2, -halfD + 0.008]}
+                  castShadow
                   receiveShadow
                 >
                   <boxGeometry args={[0.026, heightM - 0.16, 0.014]} />
                   <meshStandardMaterial
                     color={featureStyle.color}
+                    bumpMap={featurePbr.bumpMap}
+                    bumpScale={featurePbr.bumpScale * 0.5}
                     roughness={featureStyle.roughness}
                     metalness={featureStyle.metalness}
                   />
@@ -945,74 +1069,191 @@ function AdaptiveRoomShell({
         )}
       </group>
 
-      {/* West, East & Cutaway South Perimeter Walls */}
+      {/* West, East & Cutaway South Perimeter Walls — paired PBR + baked architectural corner AO */}
       <group name="surf__wall" {...bindSurface("wall")}>
-        <mesh position={[-halfW, heightM / 2, 0]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
-          <planeGeometry args={[depthM, heightM]} />
+        <mesh
+          position={[-halfW, heightM / 2, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+          geometry={eastWestWallGeo}
+          receiveShadow
+        >
           <meshStandardMaterial
-            key={`${doc.themeId}:west:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            key={`${doc.themeId}:west:${wallStyle.textureKind}:${wallPbr.map ? "tex" : "plain"}`}
             color={wallStyle.color}
-            map={wallTex}
+            map={wallPbr.map}
+            bumpMap={wallPbr.bumpMap}
+            bumpScale={wallPbr.bumpScale}
+            roughnessMap={wallPbr.roughnessMap}
+            aoMap={wallAo}
+            aoMapIntensity={0.54}
             roughness={wallStyle.roughness}
             metalness={wallStyle.metalness}
+            envMapIntensity={0.72}
             emissive={hWall.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
             emissiveIntensity={hWall.isSelected ? 0.12 : hWall.isHovered ? 0.06 : 0}
           />
         </mesh>
-        <mesh position={[halfW, heightM / 2, 0]} rotation={[0, -Math.PI / 2, 0]} receiveShadow>
-          <planeGeometry args={[depthM, heightM]} />
+        <mesh
+          position={[halfW, heightM / 2, 0]}
+          rotation={[0, -Math.PI / 2, 0]}
+          geometry={eastWestWallGeo}
+          receiveShadow
+        >
           <meshStandardMaterial
-            key={`${doc.themeId}:east:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            key={`${doc.themeId}:east:${wallStyle.textureKind}:${wallPbr.map ? "tex" : "plain"}`}
             color={wallStyle.color}
-            map={wallTex}
+            map={wallPbr.map}
+            bumpMap={wallPbr.bumpMap}
+            bumpScale={wallPbr.bumpScale}
+            roughnessMap={wallPbr.roughnessMap}
+            aoMap={wallAo}
+            aoMapIntensity={0.54}
             roughness={wallStyle.roughness}
             metalness={wallStyle.metalness}
+            envMapIntensity={0.72}
             emissive={hWall.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
             emissiveIntensity={hWall.isSelected ? 0.12 : hWall.isHovered ? 0.06 : 0}
           />
         </mesh>
-        <mesh position={[0, heightM / 2, halfD]} rotation={[0, Math.PI, 0]} receiveShadow>
-          <planeGeometry args={[widthM, heightM]} />
+        <mesh
+          position={[0, heightM / 2, halfD]}
+          rotation={[0, Math.PI, 0]}
+          geometry={northSouthWallGeo}
+          receiveShadow
+        >
           <meshStandardMaterial
-            key={`${doc.themeId}:south:${wallStyle.textureKind}:${wallTex ? "tex" : "plain"}`}
+            key={`${doc.themeId}:south:${wallStyle.textureKind}:${wallPbr.map ? "tex" : "plain"}`}
             color={wallStyle.color}
-            map={wallTex}
+            map={wallPbr.map}
+            bumpMap={wallPbr.bumpMap}
+            bumpScale={wallPbr.bumpScale}
+            roughnessMap={wallPbr.roughnessMap}
+            aoMap={wallAo}
+            aoMapIntensity={0.54}
             roughness={wallStyle.roughness}
             metalness={wallStyle.metalness}
+            envMapIntensity={0.72}
             side={THREE.FrontSide}
           />
         </mesh>
       </group>
 
-      {/* Subtle 10 cm Perimeter Skirting */}
+      {/* Architectural 10 cm Satin Skirting with Recessed 6 mm Shadow-Gap Reveal */}
       <group name="surf__skirting">
-        <mesh position={[0, skirtH / 2, -halfD + 0.01]} receiveShadow>
-          <boxGeometry args={[widthM - 0.02, skirtH, 0.018]} />
-          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+        <mesh position={[0, skirtH / 2, -halfD + 0.011]} receiveShadow>
+          <boxGeometry args={[widthM - 0.01, skirtH, 0.018]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.44} envMapIntensity={0.8} />
         </mesh>
-        <mesh position={[-halfW + 0.01, skirtH / 2, 0]} receiveShadow>
-          <boxGeometry args={[0.018, skirtH, depthM - 0.02]} />
-          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+        <mesh position={[0, skirtH + 0.004, -halfD + 0.005]}>
+          <boxGeometry args={[widthM - 0.01, 0.007, 0.008]} />
+          <meshStandardMaterial color="#1F1B18" roughness={0.95} />
         </mesh>
-        <mesh position={[halfW - 0.01, skirtH / 2, 0]} receiveShadow>
-          <boxGeometry args={[0.018, skirtH, depthM - 0.02]} />
-          <meshStandardMaterial color={wallStyle.color} roughness={0.68} />
+
+        <mesh position={[-halfW + 0.011, skirtH / 2, 0]} receiveShadow>
+          <boxGeometry args={[0.018, skirtH, depthM - 0.01]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.44} envMapIntensity={0.8} />
         </mesh>
+        <mesh position={[-halfW + 0.005, skirtH + 0.004, 0]}>
+          <boxGeometry args={[0.008, 0.007, depthM - 0.01]} />
+          <meshStandardMaterial color="#1F1B18" roughness={0.95} />
+        </mesh>
+
+        <mesh position={[halfW - 0.011, skirtH / 2, 0]} receiveShadow>
+          <boxGeometry args={[0.018, skirtH, depthM - 0.01]} />
+          <meshStandardMaterial color={wallStyle.color} roughness={0.44} envMapIntensity={0.8} />
+        </mesh>
+        <mesh position={[halfW - 0.005, skirtH + 0.004, 0]}>
+          <boxGeometry args={[0.008, 0.007, depthM - 0.01]} />
+          <meshStandardMaterial color="#1F1B18" roughness={0.95} />
+        </mesh>
+
+        {/* Subtle Brushed Brass Architectural Dimmer Switch & Low-Profile Duplex Outlet */}
+        <group position={[halfW - 0.006, 1.15, halfD - 0.62]} rotation={[0, -Math.PI / 2, 0]}>
+          <mesh>
+            <boxGeometry args={[0.086, 0.086, 0.008]} />
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.28} metalness={0.86} envMapIntensity={1.2} />
+          </mesh>
+          {[-0.018, 0.018].map((tx, idx) => (
+            <mesh key={idx} position={[tx, 0, 0.008]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.005, 0.005, 0.012, 10]} />
+              <meshStandardMaterial color={BRASS_HEX} roughness={0.22} metalness={0.92} envMapIntensity={1.2} />
+            </mesh>
+          ))}
+        </group>
+        <group position={[halfW * 0.56, 0.28, -halfD + 0.006]}>
+          <mesh>
+            <boxGeometry args={[0.135, 0.082, 0.007]} />
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.3} metalness={0.84} envMapIntensity={1.1} />
+          </mesh>
+          {[-0.032, 0.032].map((ox, idx) => (
+            <mesh key={idx} position={[ox, 0, 0.005]}>
+              <boxGeometry args={[0.026, 0.032, 0.003]} />
+              <meshStandardMaterial color="#231D1A" roughness={0.7} />
+            </mesh>
+          ))}
+        </group>
       </group>
 
-      {/* Ceiling & Optional POP Cove / Timber Coffer */}
+      {/* Ceiling, Architectural Shadow-Gap Reveal, Trimless Recessed Downlights & Optional POP Cove / Timber Coffer */}
       <group name="surf__ceiling" {...bindSurface("ceiling")}>
-        <mesh position={[0, heightM, 0]} rotation={[Math.PI / 2, 0, 0]} receiveShadow>
-          <planeGeometry args={[widthM, depthM]} />
+        <mesh
+          position={[0, heightM, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+          geometry={floorPlaneGeo}
+          receiveShadow
+        >
           <meshStandardMaterial
-            key={`${doc.themeId}:ceiling:${ceilingStyle.textureKind}:${ceilingTex ? "tex" : "plain"}`}
+            key={`${doc.themeId}:ceiling:${ceilingStyle.textureKind}:${ceilingPbr.map ? "tex" : "plain"}`}
             color={ceilingStyle.color}
-            map={ceilingTex}
+            map={ceilingPbr.map}
+            bumpMap={ceilingPbr.bumpMap}
+            bumpScale={ceilingPbr.bumpScale * 0.7}
+            roughnessMap={ceilingPbr.roughnessMap}
+            aoMap={ceilingAo}
+            aoMapIntensity={0.48}
             roughness={ceilingStyle.roughness}
+            envMapIntensity={0.6}
             emissive={hCeiling.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
             emissiveIntensity={hCeiling.isSelected ? 0.12 : hCeiling.isHovered ? 0.06 : 0}
           />
         </mesh>
+
+        {/* Crisp 12 mm perimeter architectural shadow-gap reveal at wall-ceiling junction */}
+        <group>
+          <mesh position={[0, heightM - 0.008, -halfD + 0.009]}>
+            <boxGeometry args={[widthM, 0.015, 0.014]} />
+            <meshStandardMaterial color="#1E1A18" roughness={0.95} />
+          </mesh>
+          <mesh position={[-halfW + 0.009, heightM - 0.008, 0]}>
+            <boxGeometry args={[0.014, 0.015, depthM]} />
+            <meshStandardMaterial color="#1E1A18" roughness={0.95} />
+          </mesh>
+          <mesh position={[halfW - 0.009, heightM - 0.008, 0]}>
+            <boxGeometry args={[0.014, 0.015, depthM]} />
+            <meshStandardMaterial color="#1E1A18" roughness={0.95} />
+          </mesh>
+        </group>
+
+        {/* Trimless Recessed Architectural Ceiling Downlights (matte-black baffle + warm optical LED lens) */}
+        <group>
+          {downlightPositions.map(([dx, dz], idx) => (
+            <group key={`dl-${idx}`} position={[dx, heightM - 0.004, dz]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.028, 0.044, 24]} />
+                <meshStandardMaterial color="#1D1B1A" roughness={0.82} side={THREE.DoubleSide} />
+              </mesh>
+              <mesh position={[0, -0.001, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                <circleGeometry args={[0.028, 20]} />
+                <meshStandardMaterial
+                  color="#FFF6E5"
+                  emissive="#FFE1AE"
+                  emissiveIntensity={downlightGlow}
+                  roughness={0.22}
+                />
+              </mesh>
+            </group>
+          ))}
+        </group>
 
         {isTrayCeiling && widthM > 2.4 && depthM > 2.4 && (
           <group>
@@ -1401,6 +1642,7 @@ export function Stage({
           groups={activeLighting.groups}
           tier={tier}
           reducedMotion={isReduced}
+          roomDims={sceneDoc?.room.dimsM}
         />
 
         {sceneDoc ? (

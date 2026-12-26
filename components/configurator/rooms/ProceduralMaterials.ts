@@ -26,7 +26,15 @@ export type ProceduralTextureKind =
   | "fluted"
   | "boucle"
   | "travertine"
-  | "brushedMetal";
+  | "brushedMetal"
+  | "leather";
+
+export type ProceduralPbrMaps = {
+  map: THREE.CanvasTexture | null;
+  bumpMap: THREE.CanvasTexture | null;
+  roughnessMap: THREE.CanvasTexture | null;
+  bumpScale: number;
+};
 
 export const GOLD_ACCENT_HEX = "#C9A255";
 export const BRASS_HEX = "#C5A059";
@@ -83,7 +91,12 @@ function createSeededRandom(seed: number): () => number {
 }
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
+const texturePbrOrigin = new WeakMap<
+  THREE.Texture,
+  { kind: ProceduralTextureKind; repeatX: number; repeatY: number }
+>();
 const roundedBoxGeometryCache = new Map<string, THREE.BufferGeometry>();
+const aoPlaneGeometryCache = new Map<string, THREE.PlaneGeometry>();
 
 function createCanvas(width: number, height: number): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
@@ -99,13 +112,15 @@ function finalizeTexture(
   repeatY: number,
   isColor = true,
   clamp = false,
+  channel = 0,
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 4;
+  tex.channel = channel;
+  tex.anisotropy = clamp ? 4 : 8;
   tex.needsUpdate = true;
   return tex;
 }
@@ -117,7 +132,7 @@ function getOrCreateTexture(
   repeatX: number,
   repeatY: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
-  options?: { isColor?: boolean; clamp?: boolean },
+  options?: { isColor?: boolean; clamp?: boolean; channel?: number },
 ): THREE.CanvasTexture | null {
   const existing = textureCache.get(cacheKey);
   if (existing) return existing;
@@ -134,6 +149,7 @@ function getOrCreateTexture(
     repeatY,
     options?.isColor ?? true,
     options?.clamp ?? false,
+    options?.channel ?? 0,
   );
   textureCache.set(cacheKey, texture);
   return texture;
@@ -175,21 +191,42 @@ export function oakWoodTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture | 
         ctx.stroke();
       }
 
-      // Subtle vertical plank butt-joint
+      // Subtle vertical plank butt-joint with chamfer highlight
       const jointX = ((p * 173 + 90) % (w - 80)) + 40;
-      ctx.strokeStyle = "rgba(80,55,34,0.22)";
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = "rgba(72,48,28,0.34)";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(jointX, y0);
       ctx.lineTo(jointX, y0 + plankH);
       ctx.stroke();
 
-      // Horizontal plank seam
-      ctx.strokeStyle = "rgba(74,50,30,0.28)";
-      ctx.lineWidth = 1.4;
+      // Subtle organic wood knot on alternating planks
+      if (p % 2 === 1) {
+        const kx = ((p * 131 + 160) % (w - 120)) + 60;
+        const ky = y0 + plankH * (0.35 + rand() * 0.3);
+        const kGrad = ctx.createRadialGradient(kx, ky, 1, kx, ky, 9);
+        kGrad.addColorStop(0, "rgba(86,58,34,0.32)");
+        kGrad.addColorStop(0.6, "rgba(116,82,50,0.12)");
+        kGrad.addColorStop(1, "rgba(116,82,50,0)");
+        ctx.fillStyle = kGrad;
+        ctx.beginPath();
+        ctx.ellipse(kx, ky, 10, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Horizontal plank V-groove seam + subtle upper micro-bevel catchlight
+      ctx.strokeStyle = "rgba(62,40,22,0.38)";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(0, y0);
       ctx.lineTo(w, y0);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(255,245,228,0.14)";
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(0, y0 + 2);
+      ctx.lineTo(w, y0 + 2);
       ctx.stroke();
     }
   });
@@ -463,6 +500,577 @@ export function brushedMetalTexture(repeatX = 2, repeatY = 2): THREE.CanvasTextu
 }
 
 /**
+ * Supple full-grain aniline/saddle leather texture with subtle organic pebble grain.
+ */
+export function leatherTexture(repeatX = 3, repeatY = 3): THREE.CanvasTexture | null {
+  const key = `leather:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
+  return getOrCreateTexture(key, 256, 256, repeatX, repeatY, (ctx, w, h) => {
+    const rand = createSeededRandom(889417);
+    ctx.fillStyle = "#D4C6B4";
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle tonal hide clouding
+    for (let i = 0; i < 36; i++) {
+      const x = rand() * w;
+      const y = rand() * h;
+      const r = 24 + rand() * 54;
+      const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+      grad.addColorStop(
+        0,
+        rand() > 0.5 ? "rgba(255,248,238,0.06)" : "rgba(110,88,68,0.07)",
+      );
+      grad.addColorStop(1, "rgba(212,198,180,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+
+    // Fine pebble grain cells
+    for (let i = 0; i < 1600; i++) {
+      const cx = rand() * w;
+      const cy = rand() * h;
+      const rad = 1.2 + rand() * 1.9;
+      ctx.fillStyle =
+        rand() > 0.45 ? "rgba(252,246,236,0.14)" : "rgba(118,96,76,0.14)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+/**
+ * Paired non-color height (bump) and roughness-variation maps for realistic PBR micro-relief.
+ * Roughness maps are authored in [175..255] so multiplying against each material's base
+ * roughness creates natural specular micro-contrast without ever over-glossing matte finishes.
+ */
+function getProceduralBumpMap(
+  kind: ProceduralTextureKind,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture | null {
+  const key = `bump:${kind}:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
+  const size = kind === "oak" || kind === "plaster" || kind === "marble" || kind === "travertine" ? 512 : 256;
+
+  return getOrCreateTexture(
+    key,
+    size,
+    size,
+    repeatX,
+    repeatY,
+    (ctx, w, h) => {
+      const rand = createSeededRandom(kind.length * 9137 + 4409);
+      ctx.fillStyle = "rgb(142,142,142)";
+      ctx.fillRect(0, 0, w, h);
+
+      if (kind === "oak") {
+        const plankCount = 6;
+        const plankH = h / plankCount;
+        for (let p = 0; p < plankCount; p++) {
+          const y0 = p * plankH;
+          const level = 148 + Math.floor((rand() - 0.5) * 16);
+          ctx.fillStyle = `rgb(${level},${level},${level})`;
+          ctx.fillRect(0, y0, w, plankH);
+
+          // Fibrous grain pores
+          for (let i = 0; i < 55; i++) {
+            const gy = y0 + rand() * plankH;
+            const v = rand() > 0.4 ? 122 : 168;
+            ctx.strokeStyle = `rgba(${v},${v},${v},0.42)`;
+            ctx.lineWidth = 0.7 + rand() * 1.3;
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            const wave = (rand() - 0.5) * 5;
+            ctx.bezierCurveTo(w * 0.33, gy + wave, w * 0.66, gy - wave, w, gy);
+            ctx.stroke();
+          }
+
+          // Deep V-groove plank seams & butt-joint
+          const jointX = ((p * 173 + 90) % (w - 80)) + 40;
+          ctx.strokeStyle = "rgb(42,42,42)";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(jointX, y0);
+          ctx.lineTo(jointX, y0 + plankH);
+          ctx.moveTo(0, y0);
+          ctx.lineTo(w, y0);
+          ctx.stroke();
+        }
+      } else if (kind === "plaster") {
+        for (let i = 0; i < 85; i++) {
+          const x = rand() * w;
+          const y = rand() * h;
+          const r = 26 + rand() * 88;
+          const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
+          const v = rand() > 0.5 ? 174 : 112;
+          grad.addColorStop(0, `rgba(${v},${v},${v},0.22)`);
+          grad.addColorStop(1, "rgba(142,142,142,0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
+        for (let i = 0; i < 1800; i++) {
+          const v = rand() > 0.5 ? 168 : 118;
+          ctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
+          ctx.fillRect(rand() * w, rand() * h, 1.5, 1.5);
+        }
+      } else if (kind === "travertine") {
+        for (let band = 0; band < 42; band++) {
+          const y = (band / 42) * h;
+          const v = rand() > 0.5 ? 156 : 132;
+          ctx.fillStyle = `rgba(${v},${v},${v},0.35)`;
+          ctx.fillRect(0, y, w, 4 + rand() * 10);
+        }
+        // Recessed porous cavities
+        for (let p = 0; p < 380; p++) {
+          const px = rand() * w;
+          const py = rand() * h;
+          ctx.fillStyle = `rgba(38,38,38,${0.48 + rand() * 0.35})`;
+          ctx.beginPath();
+          ctx.ellipse(px, py, 2.5 + rand() * 8, 0.7 + rand() * 1.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "marble") {
+        for (let v = 0; v < 14; v++) {
+          let x = rand() * w;
+          let y = 0;
+          ctx.strokeStyle = "rgba(104,104,104,0.34)";
+          ctx.lineWidth = 0.8 + rand() * 1.8;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          for (let s = 1; s <= 16; s++) {
+            x += (rand() - 0.45) * 44;
+            y = (s / 16) * h;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+      } else if (kind === "fluted") {
+        const flutes = 16;
+        const fluteW = w / flutes;
+        for (let i = 0; i < flutes; i++) {
+          const x = i * fluteW;
+          const grad = ctx.createLinearGradient(x, 0, x + fluteW, 0);
+          grad.addColorStop(0.0, "rgb(36,36,36)");
+          grad.addColorStop(0.24, "rgb(198,198,198)");
+          grad.addColorStop(0.5, "rgb(245,245,245)");
+          grad.addColorStop(0.76, "rgb(198,198,198)");
+          grad.addColorStop(1.0, "rgb(36,36,36)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, 0, fluteW, h);
+        }
+      } else if (kind === "boucle") {
+        ctx.fillStyle = "rgb(112,112,112)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 1200; i++) {
+          const cx = rand() * w;
+          const cy = rand() * h;
+          const rad = 1.6 + rand() * 3.0;
+          ctx.fillStyle = "rgba(48,48,48,0.45)";
+          ctx.beginPath();
+          ctx.arc(cx + 0.8, cy + 0.9, rad, 0, Math.PI * 2);
+          ctx.fill();
+          const crest = 185 + Math.floor(rand() * 60);
+          ctx.fillStyle = `rgba(${crest},${crest},${crest},0.85)`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad * 0.78, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "rug") {
+        const step = 6;
+        for (let y = 0; y < h; y += step) {
+          for (let x = 0; x < w; x += step) {
+            const isWarp = ((x / step + y / step) | 0) % 2 === 0;
+            const base = isWarp ? 210 + (rand() - 0.5) * 30 : 120 + (rand() - 0.5) * 28;
+            const c = Math.min(255, Math.max(40, Math.round(base)));
+            ctx.fillStyle = `rgb(${c},${c},${c})`;
+            ctx.fillRect(x + 0.6, y + 0.6, step - 1.2, step - 1.2);
+          }
+        }
+      } else if (kind === "brushedMetal") {
+        for (let i = 0; i < 460; i++) {
+          const y = rand() * h;
+          const v = rand() > 0.5 ? 182 : 104;
+          ctx.strokeStyle = `rgba(${v},${v},${v},0.35)`;
+          ctx.lineWidth = 0.6 + rand() * 0.9;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+      } else if (kind === "leather") {
+        ctx.fillStyle = "rgb(112,112,112)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 1800; i++) {
+          const cx = rand() * w;
+          const cy = rand() * h;
+          const rad = 1.2 + rand() * 2.0;
+          const crest = 175 + Math.floor(rand() * 52);
+          ctx.fillStyle = `rgba(${crest},${crest},${crest},0.72)`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    },
+    { isColor: false },
+  );
+}
+
+function getProceduralRoughnessMap(
+  kind: ProceduralTextureKind,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture | null {
+  const key = `rough:${kind}:${repeatX.toFixed(2)}:${repeatY.toFixed(2)}`;
+  const size = kind === "oak" || kind === "plaster" || kind === "marble" || kind === "travertine" ? 512 : 256;
+
+  return getOrCreateTexture(
+    key,
+    size,
+    size,
+    repeatX,
+    repeatY,
+    (ctx, w, h) => {
+      const rand = createSeededRandom(kind.length * 6151 + 7919);
+
+      if (kind === "oak") {
+        const plankCount = 6;
+        const plankH = h / plankCount;
+        for (let p = 0; p < plankCount; p++) {
+          const y0 = p * plankH;
+          // Plank-to-plank satin sheen variation
+          const base = 198 + Math.floor((rand() - 0.5) * 28);
+          ctx.fillStyle = `rgb(${base},${base},${base})`;
+          ctx.fillRect(0, y0, w, plankH);
+
+          // Matte micro-pores vs satin wood ridges
+          for (let i = 0; i < 42; i++) {
+            const gy = y0 + rand() * plankH;
+            const v = rand() > 0.5 ? 236 : 178;
+            ctx.strokeStyle = `rgba(${v},${v},${v},0.35)`;
+            ctx.lineWidth = 0.8 + rand() * 1.4;
+            ctx.beginPath();
+            ctx.moveTo(0, gy);
+            ctx.lineTo(w, gy);
+            ctx.stroke();
+          }
+          // Matte plank grooves
+          const jointX = ((p * 173 + 90) % (w - 80)) + 40;
+          ctx.strokeStyle = "rgb(252,252,252)";
+          ctx.lineWidth = 3.0;
+          ctx.beginPath();
+          ctx.moveTo(jointX, y0);
+          ctx.lineTo(jointX, y0 + plankH);
+          ctx.moveTo(0, y0);
+          ctx.lineTo(w, y0);
+          ctx.stroke();
+        }
+      } else if (kind === "plaster") {
+        ctx.fillStyle = "rgb(232,232,232)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 70; i++) {
+          const x = rand() * w;
+          const y = rand() * h;
+          const r = 34 + rand() * 96;
+          const grad = ctx.createRadialGradient(x, y, 4, x, y, r);
+          const v = rand() > 0.45 ? 196 : 248;
+          grad.addColorStop(0, `rgba(${v},${v},${v},0.32)`);
+          grad.addColorStop(1, "rgba(232,232,232,0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
+      } else if (kind === "marble") {
+        ctx.fillStyle = "rgb(196,196,196)";
+        ctx.fillRect(0, 0, w, h);
+        for (let v = 0; v < 14; v++) {
+          let x = rand() * w;
+          let y = 0;
+          ctx.strokeStyle = "rgba(248,248,248,0.55)";
+          ctx.lineWidth = 1.2 + rand() * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          for (let s = 1; s <= 16; s++) {
+            x += (rand() - 0.45) * 44;
+            y = (s / 16) * h;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+      } else if (kind === "travertine") {
+        ctx.fillStyle = "rgb(210,210,210)";
+        ctx.fillRect(0, 0, w, h);
+        for (let p = 0; p < 340; p++) {
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.beginPath();
+          ctx.ellipse(rand() * w, rand() * h, 3 + rand() * 8, 1 + rand() * 1.4, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "fluted") {
+        const flutes = 16;
+        const fluteW = w / flutes;
+        for (let i = 0; i < flutes; i++) {
+          const x = i * fluteW;
+          const grad = ctx.createLinearGradient(x, 0, x + fluteW, 0);
+          grad.addColorStop(0.0, "rgb(252,252,252)");
+          grad.addColorStop(0.5, "rgb(196,196,196)");
+          grad.addColorStop(1.0, "rgb(252,252,252)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, 0, fluteW, h);
+        }
+      } else if (kind === "brushedMetal") {
+        ctx.fillStyle = "rgb(212,212,212)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 360; i++) {
+          const y = rand() * h;
+          const v = rand() > 0.5 ? 245 : 182;
+          ctx.strokeStyle = `rgba(${v},${v},${v},0.42)`;
+          ctx.lineWidth = 0.7 + rand() * 1.1;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+      } else if (kind === "leather") {
+        ctx.fillStyle = "rgb(235,235,235)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 1400; i++) {
+          const v = 180 + Math.floor(rand() * 35);
+          ctx.fillStyle = `rgba(${v},${v},${v},0.55)`;
+          ctx.beginPath();
+          ctx.arc(rand() * w, rand() * h, 1.2 + rand() * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // bouclé & woven rug: softly varied matte fabric
+        ctx.fillStyle = "rgb(242,242,242)";
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 650; i++) {
+          const v = 220 + Math.floor(rand() * 34);
+          ctx.fillStyle = `rgba(${v},${v},${v},0.45)`;
+          ctx.fillRect(rand() * w, rand() * h, 3, 3);
+        }
+      }
+    },
+    { isColor: false },
+  );
+}
+
+const BUMP_SCALE_BY_KIND: Record<ProceduralTextureKind, number> = {
+  oak: 0.011,
+  plaster: 0.0065,
+  marble: 0.0035,
+  travertine: 0.015,
+  fluted: 0.028,
+  boucle: 0.02,
+  rug: 0.024,
+  brushedMetal: 0.0045,
+  leather: 0.01,
+};
+
+/**
+ * Returns full paired PBR texture suite (`map`, `bumpMap`, `roughnessMap`, `bumpScale`)
+ * for architectural realism across floors, walls, cabinetry, textiles, stone, and metals.
+ */
+export function getProceduralPbrMaps(
+  kind: ProceduralTextureKind,
+  repeatX = 2,
+  repeatY = 2,
+): ProceduralPbrMaps {
+  return {
+    map: getProceduralTexture(kind, repeatX, repeatY),
+    bumpMap: getProceduralBumpMap(kind, repeatX, repeatY),
+    roughnessMap: getProceduralRoughnessMap(kind, repeatX, repeatY),
+    bumpScale: BUMP_SCALE_BY_KIND[kind],
+  };
+}
+
+/**
+ * Cached PlaneGeometry with secondary `uv1` attribute (0..1 full-span) for architectural `aoMap`.
+ */
+export function createAoPlaneGeometry(w: number, h: number): THREE.PlaneGeometry {
+  const key = `aoPlane:${w.toFixed(3)}:${h.toFixed(3)}`;
+  const cached = aoPlaneGeometryCache.get(key);
+  if (cached) return cached;
+
+  const geo = new THREE.PlaneGeometry(w, h);
+  const uv = geo.getAttribute("uv");
+  if (uv) {
+    geo.setAttribute("uv1", uv.clone());
+  }
+  aoPlaneGeometryCache.set(key, geo);
+  return geo;
+}
+
+/**
+ * Baked architectural floor ambient-occlusion map (`channel = 1`) darkening wall-floor junctions & corners.
+ */
+export function floorAoTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture(
+    "ao:floor:v1",
+    256,
+    256,
+    1,
+    1,
+    (ctx, w, h) => {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+
+      const edgeBand = w * 0.16;
+      const drawEdge = (x0: number, y0: number, x1: number, y1: number) => {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0.0, "rgba(0,0,0,0.52)");
+        g.addColorStop(0.32, "rgba(0,0,0,0.22)");
+        g.addColorStop(1.0, "rgba(0,0,0,0.0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      };
+
+      drawEdge(0, 0, 0, edgeBand);
+      drawEdge(0, h, 0, h - edgeBand);
+      drawEdge(0, 0, edgeBand, 0);
+      drawEdge(w, 0, w - edgeBand, 0);
+
+      // Subtle architectural room-center soft depth vignette
+      const corners = [
+        [0, 0],
+        [w, 0],
+        [0, h],
+        [w, h],
+      ] as const;
+      for (const [cx, cy] of corners) {
+        const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, w * 0.28);
+        rg.addColorStop(0, "rgba(0,0,0,0.28)");
+        rg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, w, h);
+      }
+    },
+    { isColor: false, clamp: true, channel: 1 },
+  );
+}
+
+/**
+ * Baked architectural wall ambient-occlusion map (`channel = 1`) shading floor junction, ceiling cove, and room corners.
+ */
+export function wallAoTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture(
+    "ao:wall:v1",
+    256,
+    256,
+    1,
+    1,
+    (ctx, w, h) => {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+
+      // Ceiling junction soft shadow (top)
+      const topG = ctx.createLinearGradient(0, 0, 0, h * 0.22);
+      topG.addColorStop(0, "rgba(0,0,0,0.44)");
+      topG.addColorStop(0.4, "rgba(0,0,0,0.16)");
+      topG.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = topG;
+      ctx.fillRect(0, 0, w, h);
+
+      // Floor / skirting bounce occlusion (bottom)
+      const botG = ctx.createLinearGradient(0, h, 0, h * 0.78);
+      botG.addColorStop(0, "rgba(0,0,0,0.5)");
+      botG.addColorStop(0.35, "rgba(0,0,0,0.18)");
+      botG.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = botG;
+      ctx.fillRect(0, 0, w, h);
+
+      // Left & right vertical room corners
+      const sideBand = w * 0.14;
+      const leftG = ctx.createLinearGradient(0, 0, sideBand, 0);
+      leftG.addColorStop(0, "rgba(0,0,0,0.4)");
+      leftG.addColorStop(0.45, "rgba(0,0,0,0.12)");
+      leftG.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = leftG;
+      ctx.fillRect(0, 0, w, h);
+
+      const rightG = ctx.createLinearGradient(w, 0, w - sideBand, 0);
+      rightG.addColorStop(0, "rgba(0,0,0,0.4)");
+      rightG.addColorStop(0.45, "rgba(0,0,0,0.12)");
+      rightG.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = rightG;
+      ctx.fillRect(0, 0, w, h);
+    },
+    { isColor: false, clamp: true, channel: 1 },
+  );
+}
+
+/**
+ * Baked ceiling perimeter ambient-occlusion map (`channel = 1`).
+ */
+export function ceilingAoTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture(
+    "ao:ceiling:v1",
+    256,
+    256,
+    1,
+    1,
+    (ctx, w, h) => {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+
+      const band = w * 0.16;
+      const edges = [
+        [0, 0, 0, band],
+        [0, h, 0, h - band],
+        [0, 0, band, 0],
+        [w, 0, w - band, 0],
+      ] as const;
+      for (const [x0, y0, x1, y1] of edges) {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, "rgba(0,0,0,0.42)");
+        g.addColorStop(0.45, "rgba(0,0,0,0.14)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      }
+    },
+    { isColor: false, clamp: true, channel: 1 },
+  );
+}
+
+/**
+ * Soft architectural sunlit window floor projection with delicate mullion shadow bars.
+ */
+export function windowSunPoolTexture(): THREE.CanvasTexture | null {
+  return getOrCreateTexture(
+    "light:windowSunPool:v1",
+    256,
+    256,
+    1,
+    1,
+    (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+
+      // Soft directional falloff away from window edge (y=0 near window -> y=h deeper in room)
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, "rgba(255,252,244,0.0)");
+      grad.addColorStop(0.1, "rgba(255,252,244,0.82)");
+      grad.addColorStop(0.6, "rgba(255,248,232,0.52)");
+      grad.addColorStop(0.88, "rgba(255,244,220,0.14)");
+      grad.addColorStop(1.0, "rgba(255,244,220,0.0)");
+
+      ctx.fillStyle = grad;
+      ctx.filter = "blur(10px)";
+      ctx.fillRect(w * 0.1, h * 0.06, w * 0.8, h * 0.86);
+
+      // Soft mullion crossbar shadow lines etched through sunbeam
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.filter = "blur(4px)";
+      ctx.fillStyle = "rgba(0,0,0,0.78)";
+      ctx.fillRect(w * 0.485, 0, w * 0.03, h);
+      ctx.fillRect(0, h * 0.34, w, h * 0.032);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.filter = "none";
+    },
+    { isColor: true, clamp: true },
+  );
+}
+
+/**
  * Alpha-cutout botanical olive / fiddle-leaf cluster texture for crisp indoor trees.
  */
 export function leafCardTexture(): THREE.CanvasTexture | null {
@@ -589,7 +1197,7 @@ export function leafCardTexture(): THREE.CanvasTexture | null {
  * Soft radial ambient-occlusion contact-shadow decal texture for grounding furniture cleanly.
  */
 export function softShadowDecalTexture(): THREE.CanvasTexture | null {
-  const key = "decal:softShadowAO:v1";
+  const key = "decal:softShadowAO:v2";
   return getOrCreateTexture(
     key,
     256,
@@ -600,12 +1208,15 @@ export function softShadowDecalTexture(): THREE.CanvasTexture | null {
       ctx.clearRect(0, 0, w, h);
       const cx = w * 0.5;
       const cy = h * 0.5;
-      const r = w * 0.48;
-      const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
-      grad.addColorStop(0.0, "rgba(28, 19, 15, 0.44)");
-      grad.addColorStop(0.42, "rgba(28, 19, 15, 0.28)");
-      grad.addColorStop(0.75, "rgba(28, 19, 15, 0.09)");
-      grad.addColorStop(1.0, "rgba(28, 19, 15, 0.0)");
+      const r = w * 0.49;
+      // Dual-stage architectural contact shadow: dense ambient core directly beneath
+      // piece + soft indirect penumbra skirt so furniture feels physically weighted.
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r);
+      grad.addColorStop(0.0, "rgba(22, 15, 11, 0.62)");
+      grad.addColorStop(0.32, "rgba(24, 17, 13, 0.44)");
+      grad.addColorStop(0.62, "rgba(26, 18, 14, 0.18)");
+      grad.addColorStop(0.84, "rgba(26, 18, 14, 0.05)");
+      grad.addColorStop(1.0, "rgba(26, 18, 14, 0.0)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
     },
@@ -689,31 +1300,62 @@ export function createRoundedBoxGeometry(
 }
 
 /**
- * Resolves a procedural texture by kind and UV repeat.
+ * Resolves a procedural texture by kind and UV repeat, tagging it for O(1) paired PBR enrichment.
  */
 export function getProceduralTexture(
   kind: ProceduralTextureKind,
   repeatX = 2,
   repeatY = 2,
 ): THREE.CanvasTexture | null {
+  let tex: THREE.CanvasTexture | null = null;
   switch (kind) {
     case "oak":
-      return oakWoodTexture(repeatX, repeatY);
+      tex = oakWoodTexture(repeatX, repeatY);
+      break;
     case "plaster":
-      return plasterTexture(repeatX, repeatY);
+      tex = plasterTexture(repeatX, repeatY);
+      break;
     case "marble":
-      return marbleTexture(repeatX, repeatY);
+      tex = marbleTexture(repeatX, repeatY);
+      break;
     case "rug":
-      return wovenRugTexture(repeatX, repeatY);
+      tex = wovenRugTexture(repeatX, repeatY);
+      break;
     case "fluted":
-      return flutedPanelTexture(repeatX, repeatY);
+      tex = flutedPanelTexture(repeatX, repeatY);
+      break;
     case "boucle":
-      return boucleTexture(repeatX, repeatY);
+      tex = boucleTexture(repeatX, repeatY);
+      break;
     case "travertine":
-      return travertineTexture(repeatX, repeatY);
+      tex = travertineTexture(repeatX, repeatY);
+      break;
     case "brushedMetal":
-      return brushedMetalTexture(repeatX, repeatY);
+      tex = brushedMetalTexture(repeatX, repeatY);
+      break;
+    case "leather":
+      tex = leatherTexture(repeatX, repeatY);
+      break;
   }
+  if (tex && !texturePbrOrigin.has(tex)) {
+    texturePbrOrigin.set(tex, { kind, repeatX, repeatY });
+  }
+  return tex;
+}
+
+/**
+ * Looks up paired bumpMap, roughnessMap, and bumpScale for any cached procedural diffuse texture.
+ */
+export function resolvePairedPbrForTexture(
+  tex: THREE.Texture | null | undefined,
+): (ProceduralPbrMaps & { kind: ProceduralTextureKind }) | null {
+  if (!tex) return null;
+  const meta = texturePbrOrigin.get(tex);
+  if (!meta) return null;
+  return {
+    ...getProceduralPbrMaps(meta.kind, meta.repeatX, meta.repeatY),
+    kind: meta.kind,
+  };
 }
 
 /**

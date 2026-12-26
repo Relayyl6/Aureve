@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   type ReactNode,
@@ -26,8 +27,10 @@ import {
   GOLD_ACCENT_HEX,
   createRoundedBoxGeometry,
   getLightingMood,
+  getProceduralPbrMaps,
   getProceduralTexture,
   leafCardTexture,
+  resolvePairedPbrForTexture,
   softShadowDecalTexture,
   useCustomArtTexture,
 } from "@/components/configurator/rooms/ProceduralMaterials";
@@ -380,31 +383,82 @@ function getWindowExteriorTexture(preset: string): THREE.CanvasTexture | null {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Soft sunlit cirrus clouds
+  // Soft sunlit cirrus clouds & atmospheric horizon glow
   if (!isDarkSky) {
-    const cloud = ctx.createRadialGradient(340, 120, 12, 340, 120, 190);
-    cloud.addColorStop(0, "rgba(255,252,245,0.65)");
-    cloud.addColorStop(1, "rgba(255,252,245,0)");
-    ctx.fillStyle = cloud;
-    ctx.fillRect(0, 0, 512, 360);
+    const sunGlow = ctx.createRadialGradient(365, 130, 8, 365, 130, 240);
+    sunGlow.addColorStop(0, isGolden ? "rgba(255,222,162,0.85)" : "rgba(255,253,246,0.78)");
+    sunGlow.addColorStop(0.45, isGolden ? "rgba(255,205,140,0.28)" : "rgba(255,252,245,0.24)");
+    sunGlow.addColorStop(1, "rgba(255,252,245,0)");
+    ctx.fillStyle = sunGlow;
+    ctx.fillRect(0, 0, 512, 380);
   }
 
-  // Distant Abuja architectural horizon & warm limestone wall + manicured courtyard greenery
-  ctx.fillStyle = preset === "night" ? "#16211A" : isGolden ? "#6C7952" : "#7A8C64";
+  // Distant Abuja architectural ridge / Aso monolith silhouette softened by atmospheric perspective
+  ctx.fillStyle =
+    preset === "night"
+      ? "rgba(26,34,52,0.78)"
+      : preset === "evening"
+        ? "rgba(74,64,84,0.65)"
+        : isGolden
+          ? "rgba(182,152,126,0.55)"
+          : "rgba(176,192,206,0.52)";
   ctx.beginPath();
-  ctx.moveTo(0, 345);
-  ctx.quadraticCurveTo(120, 295, 250, 330);
-  ctx.quadraticCurveTo(380, 285, 512, 325);
-  ctx.lineTo(512, 512);
-  ctx.lineTo(0, 512);
+  ctx.moveTo(0, 326);
+  ctx.bezierCurveTo(95, 290, 175, 252, 268, 286);
+  ctx.bezierCurveTo(352, 316, 430, 272, 512, 298);
+  ctx.lineTo(512, 420);
+  ctx.lineTo(0, 420);
   ctx.closePath();
   ctx.fill();
 
-  // Foreground terrace limestone parapet
-  ctx.fillStyle = preset === "night" ? "#242228" : "#DFD6C5";
-  ctx.fillRect(0, 410, 512, 102);
-  ctx.fillStyle = isDarkSky ? "#35303A" : "#C8BCA8";
-  ctx.fillRect(0, 410, 512, 8);
+  // Midground sculpted courtyard architectural pavilion roofline
+  ctx.fillStyle =
+    preset === "night"
+      ? "#1B1E28"
+      : preset === "evening"
+        ? "#4C4452"
+        : isGolden
+          ? "#C8AE92"
+          : "#D8D0C4";
+  ctx.fillRect(38, 324, 152, 86);
+  ctx.fillRect(334, 336, 138, 74);
+  ctx.fillStyle =
+    preset === "night" ? "rgba(255,214,148,0.42)" : "rgba(255,250,240,0.26)";
+  ctx.fillRect(62, 344, 36, 26);
+  ctx.fillRect(114, 344, 36, 26);
+  ctx.fillRect(362, 354, 42, 24);
+
+  // Layered lush manicured courtyard greenery & warm sunlit tree crowns
+  const drawCanopy = (cx: number, cy: number, rx: number, ry: number, tone: string) => {
+    ctx.fillStyle = tone;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const backFoliage = preset === "night" ? "#121D17" : isGolden ? "#556442" : "#5F764F";
+  const midFoliage = preset === "night" ? "#1A2820" : isGolden ? "#6E7F52" : "#779161";
+  const litFoliage = preset === "night" ? "#223329" : isGolden ? "#8FA068" : "#95AD7A";
+  drawCanopy(88, 366, 98, 56, backFoliage);
+  drawCanopy(254, 358, 128, 66, backFoliage);
+  drawCanopy(432, 368, 108, 58, backFoliage);
+  drawCanopy(152, 382, 92, 48, midFoliage);
+  drawCanopy(352, 380, 102, 50, midFoliage);
+  drawCanopy(244, 370, 68, 32, litFoliage);
+
+  // Foreground terrace limestone parapet with recessed shadow reveal
+  ctx.fillStyle = preset === "night" ? "#212026" : isGolden ? "#D6C5AE" : "#E1D8C8";
+  ctx.fillRect(0, 412, 512, 100);
+  ctx.fillStyle = isDarkSky ? "#35313B" : "#C4B6A1";
+  ctx.fillRect(0, 412, 512, 9);
+  ctx.fillStyle = "rgba(28,22,18,0.16)";
+  ctx.fillRect(0, 421, 512, 7);
+
+  // Subtle architectural reveal vignette around edges of the window opening
+  const vig = ctx.createRadialGradient(256, 256, 150, 256, 256, 360);
+  vig.addColorStop(0, "rgba(0,0,0,0)");
+  vig.addColorStop(1, "rgba(18,15,14,0.28)");
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 512, 512);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -508,14 +562,22 @@ function resolvePartMaterialProps(
   const family = choice?.customMaterial?.family ?? matDef?.family;
   let map: THREE.CanvasTexture | null = null;
   if (!transparent) {
-    if (family === "boucle") map = getProceduralTexture("boucle", 3, 3);
-    else if (family === "wood") {
+    if (family === "boucle" || family === "velvet") {
+      map = getProceduralTexture("boucle", 3.5, 3.5);
+    } else if (family === "linen") {
+      map = getProceduralTexture("boucle", 5, 5);
+    } else if (family === "leather" || matId.includes("leather")) {
+      map = getProceduralTexture("leather", 3, 3);
+    } else if (family === "wood") {
       map = getProceduralTexture(matId.includes("flut") ? "fluted" : "oak", 2, 2);
-    } else if (family === "marble") map = getProceduralTexture("marble", 2, 2);
-    else if (family === "travertine") map = getProceduralTexture("travertine", 2, 2);
-    else if (family === "plaster") map = getProceduralTexture("plaster", 2, 2);
-    else if (family === "wool-weave" || family === "jute") {
-      map = getProceduralTexture("rug", 4, 4);
+    } else if (family === "marble") {
+      map = getProceduralTexture("marble", 2, 2);
+    } else if (family === "travertine") {
+      map = getProceduralTexture("travertine", 2, 2);
+    } else if (family === "plaster") {
+      map = getProceduralTexture("plaster", 2, 2);
+    } else if (family === "wool-weave" || family === "jute") {
+      map = getProceduralTexture("rug", 4.5, 4.5);
     } else if (family === "metal") {
       map = getProceduralTexture("brushedMetal", 2, 2);
     }
@@ -785,13 +847,25 @@ function ParametricPartMesh({
     return createRoundedBoxGeometry(w, h, d, Math.min(cap, Math.min(w, h, d) * ratio), 3);
   }, [isBoxLike, part.shape, w, h, d]);
 
-  const inferredMap = useMemo(() => {
-    if (part.metalness > 0.55) return getProceduralTexture("brushedMetal", 2, 2);
-    if (part.roughness >= 0.82) return getProceduralTexture("boucle", 3, 3);
-    if (part.roughness >= 0.45 && part.roughness <= 0.72) return getProceduralTexture("oak", 2, 2);
-    if (part.roughness < 0.36 && part.metalness < 0.15) return getProceduralTexture("marble", 2, 2);
+  const inferredPbr = useMemo(() => {
+    if (part.metalness > 0.55) return getProceduralPbrMaps("brushedMetal", 2, 2);
+    if (part.roughness >= 0.82) return getProceduralPbrMaps("boucle", 3.5, 3.5);
+    if (part.roughness >= 0.45 && part.roughness <= 0.72) return getProceduralPbrMaps("oak", 2, 2);
+    if (part.roughness >= 0.36 && part.roughness < 0.45 && part.metalness < 0.15) {
+      return getProceduralPbrMaps("leather", 3, 3);
+    }
+    if (part.roughness < 0.36 && part.metalness < 0.15) return getProceduralPbrMaps("marble", 2, 2);
     return null;
   }, [part.metalness, part.roughness]);
+
+  const envIntensity =
+    part.metalness >= 0.6
+      ? 1.35
+      : part.roughness <= 0.35
+        ? 1.12
+        : part.roughness >= 0.78
+          ? 0.52
+          : 0.85;
 
   return (
     <mesh
@@ -824,9 +898,13 @@ function ParametricPartMesh({
       {part.shape === "plane" && <planeGeometry args={[w, h]} />}
       <meshStandardMaterial
         color={part.color}
-        map={inferredMap}
+        map={inferredPbr?.map ?? null}
+        bumpMap={inferredPbr?.bumpMap ?? null}
+        bumpScale={inferredPbr?.bumpScale ?? 0}
+        roughnessMap={inferredPbr?.roughnessMap ?? null}
         roughness={part.roughness}
         metalness={part.metalness}
+        envMapIntensity={envIntensity}
         emissive={emissive}
         emissiveIntensity={emissiveIntensity}
       />
@@ -918,15 +996,18 @@ function ArtworkMesh({
             </>
           )}
         </group>
-        {/* Clear protective glass sheet */}
+        {/* Physical gallery glass glazing catching soft room reflections */}
         <mesh position={[0, 0, d * 0.52]}>
           <planeGeometry args={[w - 0.06, h - 0.06]} />
-          <meshStandardMaterial
-            color="#E8F0F4"
-            roughness={0.08}
-            metalness={0.12}
+          <meshPhysicalMaterial
+            color="#EDF4F8"
+            roughness={0.05}
+            metalness={0.04}
+            clearcoat={1}
+            clearcoatRoughness={0.04}
+            envMapIntensity={1.45}
             transparent
-            opacity={0.16}
+            opacity={0.14}
           />
         </mesh>
       </group>
@@ -937,6 +1018,7 @@ function ArtworkMesh({
     const count = style === "art_triptych" ? 3 : 2;
     const gap = 0.06;
     const panelW = (w - gap * (count - 1)) / count;
+    const wallShadowTex = softShadowDecalTexture();
     return (
       <group>
         {Array.from({ length: count }).map((_, idx) => {
@@ -945,8 +1027,13 @@ function ArtworkMesh({
             customTex ?? (idx % 2 === 0 ? displayTex : monoTex1 ?? displayTex);
           return (
             <group key={idx} position={[offsetX, 0, 0]}>
-              <mesh castShadow receiveShadow>
-                <boxGeometry args={[panelW, h, d]} />
+              {wallShadowTex ? (
+                <mesh position={[0.012, -0.022, -d / 2 - 0.002]} raycast={() => null}>
+                  <planeGeometry args={[panelW * 1.12, h * 1.1]} />
+                  <meshBasicMaterial map={wallShadowTex} transparent opacity={0.34} depthWrite={false} />
+                </mesh>
+              ) : null}
+              <BeveledBox args={[panelW, h, d]} radius={0.006} castShadow receiveShadow>
                 <meshStandardMaterial
                   color={frameMat.color}
                   roughness={frameMat.roughness}
@@ -954,13 +1041,25 @@ function ArtworkMesh({
                   emissive={emissive}
                   emissiveIntensity={emissiveIntensity}
                 />
-              </mesh>
+              </BeveledBox>
               <mesh position={[0, 0, d / 2 + 0.002]}>
                 <planeGeometry args={[panelW - 0.06, h - 0.06]} />
                 <meshStandardMaterial
                   color="#FFFFFF"
                   map={tex ?? undefined}
                   roughness={0.78}
+                />
+              </mesh>
+              <mesh position={[0, 0, d / 2 + 0.004]}>
+                <planeGeometry args={[panelW - 0.055, h - 0.055]} />
+                <meshPhysicalMaterial
+                  color="#F0F5F8"
+                  roughness={0.05}
+                  clearcoat={1}
+                  clearcoatRoughness={0.05}
+                  envMapIntensity={1.25}
+                  transparent
+                  opacity={0.11}
                 />
               </mesh>
             </group>
@@ -970,11 +1069,17 @@ function ArtworkMesh({
     );
   }
 
-  // art_single_frame & art_monochrome_print
+  // art_single_frame & art_monochrome_print — chamfered museum frame + gallery mat + clearcoat glazing + wall shadow
+  const singleShadowTex = softShadowDecalTexture();
   return (
     <group>
-      <mesh castShadow receiveShadow>
-        <boxGeometry args={[w, h, d]} />
+      {singleShadowTex ? (
+        <mesh position={[0.014, -0.024, -d / 2 - 0.002]} raycast={() => null}>
+          <planeGeometry args={[w * 1.14, h * 1.12]} />
+          <meshBasicMaterial map={singleShadowTex} transparent opacity={0.36} depthWrite={false} />
+        </mesh>
+      ) : null}
+      <BeveledBox args={[w, h, d]} radius={0.006} castShadow receiveShadow>
         <meshStandardMaterial
           color={frameMat.color}
           roughness={frameMat.roughness}
@@ -982,7 +1087,7 @@ function ArtworkMesh({
           emissive={emissive}
           emissiveIntensity={emissiveIntensity}
         />
-      </mesh>
+      </BeveledBox>
       {/* Linen gallery mat */}
       <mesh position={[0, 0, d / 2 + 0.001]}>
         <planeGeometry args={[w - 0.06, h - 0.06]} />
@@ -994,6 +1099,18 @@ function ArtworkMesh({
           color="#FFFFFF"
           map={displayTex ?? undefined}
           roughness={0.74}
+        />
+      </mesh>
+      <mesh position={[0, 0, d / 2 + 0.005]}>
+        <planeGeometry args={[w - 0.055, h - 0.055]} />
+        <meshPhysicalMaterial
+          color="#F0F5F8"
+          roughness={0.05}
+          clearcoat={1}
+          clearcoatRoughness={0.05}
+          envMapIntensity={1.25}
+          transparent
+          opacity={0.11}
         />
       </mesh>
     </group>
@@ -1044,17 +1161,20 @@ function TvMesh({
           emissiveIntensity={emissiveIntensity}
         />
       </mesh>
-      {/* Display panel */}
+      {/* Display panel — glossy clearcoat OLED glass vs matte anti-glare gallery canvas */}
       <mesh position={[0, 0, d / 2 + 0.002]}>
         <planeGeometry args={[w - bezelThickness * 2, h - bezelThickness * 2]} />
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           color="#FFFFFF"
           map={screenTex ?? undefined}
-          roughness={style === "tv_gallery_frame" ? 0.65 : 0.18}
+          roughness={style === "tv_gallery_frame" ? 0.68 : 0.09}
           metalness={0.04}
+          clearcoat={style === "tv_gallery_frame" ? 0.08 : 1}
+          clearcoatRoughness={0.04}
+          envMapIntensity={style === "tv_gallery_frame" ? 0.45 : 1.45}
           emissive="#FFFFFF"
           emissiveMap={screenTex ?? undefined}
-          emissiveIntensity={style === "tv_gallery_frame" ? 0.25 : 0.42}
+          emissiveIntensity={style === "tv_gallery_frame" ? 0.24 : 0.4}
         />
       </mesh>
       {/* Subtle cinema bias glow backing */}
@@ -2626,14 +2746,23 @@ function CatalogObjectSilhouette({
         >
           <meshStandardMaterial color={legMat.color} map={legMat.map} roughness={legMat.roughness} metalness={legMat.metalness} />
         </mesh>
-        {/* Plush full-depth curved bouclé seat deck */}
+        {/* Plush full-depth curved bouclé seat deck with physical textile sheen */}
         <mesh
           castShadow
           receiveShadow
           position={[0, 0.1, 0]}
           geometry={getCrescentBandGeometry(outerR, innerR, halfA, centerZ, 0.27, 0.036)}
         >
-          <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
+          <meshPhysicalMaterial
+            color={uphMat.color}
+            map={uphMat.map}
+            roughness={uphMat.roughness}
+            sheen={0.58}
+            sheenRoughness={0.76}
+            sheenColor="#FFF8EE"
+            emissive={emissive}
+            emissiveIntensity={emissiveIntensity}
+          />
         </mesh>
         {/* Continuous uniform-thickness curved backrest & bolster arms */}
         <mesh
@@ -2642,7 +2771,14 @@ function CatalogObjectSilhouette({
           position={[0, 0.28, 0]}
           geometry={getCrescentBandGeometry(outerR, backInnerR, halfA, centerZ, 0.48, 0.028)}
         >
-          <meshStandardMaterial color={uphMat.color} map={uphMat.map} roughness={uphMat.roughness} />
+          <meshPhysicalMaterial
+            color={uphMat.color}
+            map={uphMat.map}
+            roughness={uphMat.roughness}
+            sheen={0.58}
+            sheenRoughness={0.76}
+            sheenColor="#FFF8EE"
+          />
         </mesh>
         {/* Layered throw pillows nestled flush along the inner curved backrest & resting on the seat deck */}
         {([-0.26, 0.26] as const).map((ang, i) => (
@@ -3371,32 +3507,41 @@ function CatalogObjectSilhouette({
     );
   }
 
-  // 16. Rugs
+  // 16. Rugs — chamfered woven pile with subtle perimeter binding border
   if (category === "rug" || style.startsWith("rug_")) {
     const fabMat = resolvePartMaterialProps(obj, "fabric", cat, "#DFD5C5");
     return (
       <group>
-        <mesh receiveShadow position={[0, h / 2, 0]}>
-          <boxGeometry args={[w, h, d]} />
+        <BeveledBox
+          args={[w, Math.max(0.014, h), d]}
+          radius={0.006}
+          smoothness={2}
+          receiveShadow
+          position={[0, Math.max(0.014, h) / 2, 0]}
+        >
           <meshStandardMaterial
             color={fabMat.color}
             map={fabMat.map}
-            roughness={fabMat.roughness}
+            roughness={Math.max(0.88, fabMat.roughness)}
             emissive={emissive}
             emissiveIntensity={emissiveIntensity}
           />
-        </mesh>
+        </BeveledBox>
         {style === "rug_flatweave_jute" && (
-          <mesh receiveShadow position={[0, h + 0.001, 0]}>
-            <boxGeometry args={[w - 0.14, 0.002, d - 0.14]} />
+          <BeveledBox
+            args={[w - 0.14, 0.004, d - 0.14]}
+            radius={0.0015}
+            receiveShadow
+            position={[0, Math.max(0.014, h) + 0.001, 0]}
+          >
             <meshStandardMaterial color={fabMat.color} map={fabMat.map} roughness={0.97} />
-          </mesh>
+          </BeveledBox>
         )}
       </group>
     );
   }
 
-  // 17. Mirrors
+  // 17. Mirrors — true high-reflectivity silvered mirror glass catching architectural HDRI IBL
   if (category === "mirror" || style.startsWith("mirror_")) {
     const frameMat = resolvePartMaterialProps(obj, "frame", cat, BRASS_HEX);
     if (style === "mirror_arch_tall") {
@@ -3407,7 +3552,14 @@ function CatalogObjectSilhouette({
           </mesh>
           <mesh position={[0, h * 0.48, 0.021]}>
             <planeGeometry args={[w - 0.08, h - 0.22]} />
-            <meshStandardMaterial color="#D8E0E4" roughness={0.06} metalness={0.9} />
+            <meshPhysicalMaterial
+              color="#EEF2F5"
+              roughness={0.03}
+              metalness={0.96}
+              clearcoat={1}
+              clearcoatRoughness={0.02}
+              envMapIntensity={1.65}
+            />
           </mesh>
         </group>
       );
@@ -3416,7 +3568,16 @@ function CatalogObjectSilhouette({
       return (
         <group>
           <mesh castShadow geometry={PEBBLE_MIRROR_GEO}>
-            <meshStandardMaterial color="#D8E0E4" roughness={0.05} metalness={0.92} emissive={emissive} emissiveIntensity={emissiveIntensity} />
+            <meshPhysicalMaterial
+              color="#EEF2F5"
+              roughness={0.03}
+              metalness={0.96}
+              clearcoat={1}
+              clearcoatRoughness={0.02}
+              envMapIntensity={1.65}
+              emissive={emissive}
+              emissiveIntensity={emissiveIntensity}
+            />
           </mesh>
         </group>
       );
@@ -3430,7 +3591,14 @@ function CatalogObjectSilhouette({
         </mesh>
         <mesh position={[0, 0, 0.004]}>
           <circleGeometry args={[w * 0.47, 36]} />
-          <meshStandardMaterial color="#DAE2E6" roughness={0.05} metalness={0.92} />
+          <meshPhysicalMaterial
+            color="#EEF2F5"
+            roughness={0.03}
+            metalness={0.96}
+            clearcoat={1}
+            clearcoatRoughness={0.02}
+            envMapIntensity={1.65}
+          />
         </mesh>
       </group>
     );
@@ -3714,39 +3882,68 @@ function RoomOpeningMesh({
 
   if (opening.kind === "door") {
     const isGlassDoor = opening.variantId === "itm_door_glass_steel";
+    const doorWoodPbr = getProceduralPbrMaps("oak", 1.2, 2.2);
     return (
       <group position={pos} rotation={[0, rotY, 0]}>
-        {/* Chamfered jambs, architrave & lintel */}
-        <BeveledBox args={[0.058, h, 0.068]} radius={0.009} castShadow position={[-w / 2 - 0.026, h / 2, 0.012]}>
-          <meshStandardMaterial color={frameColor} roughness={0.52} />
+        {/* Chamfered jambs, architrave & lintel with crisp wall reveal shadow */}
+        <BeveledBox args={[0.064, h, 0.076]} radius={0.009} castShadow receiveShadow position={[-w / 2 - 0.028, h / 2, 0.014]}>
+          <meshStandardMaterial color={frameColor} map={doorWoodPbr.map} roughness={0.48} />
         </BeveledBox>
-        <BeveledBox args={[0.058, h, 0.068]} radius={0.009} castShadow position={[w / 2 + 0.026, h / 2, 0.012]}>
-          <meshStandardMaterial color={frameColor} roughness={0.52} />
+        <BeveledBox args={[0.064, h, 0.076]} radius={0.009} castShadow receiveShadow position={[w / 2 + 0.028, h / 2, 0.014]}>
+          <meshStandardMaterial color={frameColor} map={doorWoodPbr.map} roughness={0.48} />
         </BeveledBox>
-        <BeveledBox args={[w + 0.115, 0.058, 0.068]} radius={0.009} castShadow position={[0, h + 0.026, 0.012]}>
-          <meshStandardMaterial color={frameColor} roughness={0.52} />
+        <BeveledBox args={[w + 0.128, 0.064, 0.076]} radius={0.009} castShadow receiveShadow position={[0, h + 0.028, 0.014]}>
+          <meshStandardMaterial color={frameColor} map={doorWoodPbr.map} roughness={0.48} />
         </BeveledBox>
-        {/* Door leaf + recessed molding panel */}
-        <BeveledBox args={[w - 0.012, h - 0.012, 0.038]} radius={0.007} castShadow receiveShadow position={[0, h / 2, 0]}>
-          <meshStandardMaterial
-            color={isGlassDoor ? "#554C46" : "#B99164"}
-            roughness={isGlassDoor ? 0.18 : 0.56}
-            transparent={isGlassDoor}
-            opacity={isGlassDoor ? 0.65 : 1}
-          />
+        {/* Solid architectural door leaf + dual stile-and-rail recessed molding panels */}
+        <BeveledBox args={[w - 0.012, h - 0.012, 0.042]} radius={0.007} castShadow receiveShadow position={[0, h / 2, 0.002]}>
+          {isGlassDoor ? (
+            <meshPhysicalMaterial
+              color="#635B54"
+              roughness={0.08}
+              metalness={0.08}
+              clearcoat={1}
+              clearcoatRoughness={0.05}
+              transparent
+              opacity={0.48}
+              envMapIntensity={1.5}
+            />
+          ) : (
+            <meshStandardMaterial
+              color="#B99164"
+              map={doorWoodPbr.map}
+              roughness={0.48}
+            />
+          )}
         </BeveledBox>
         {!isGlassDoor && (
-          <BeveledBox args={[w * 0.64, h * 0.72, 0.014]} radius={0.004} position={[0, h * 0.51, 0.018]}>
-            <meshStandardMaterial color="#AA8256" roughness={0.58} />
-          </BeveledBox>
+          <>
+            <BeveledBox args={[w * 0.64, h * 0.44, 0.014]} radius={0.004} receiveShadow position={[0, h * 0.69, 0.02]}>
+              <meshStandardMaterial color="#AA8256" map={doorWoodPbr.map} roughness={0.5} />
+            </BeveledBox>
+            <BeveledBox args={[w * 0.64, h * 0.25, 0.014]} radius={0.004} receiveShadow position={[0, h * 0.24, 0.02]}>
+              <meshStandardMaterial color="#AA8256" map={doorWoodPbr.map} roughness={0.5} />
+            </BeveledBox>
+          </>
         )}
-        {/* Architectural brass lever handle & rose */}
-        <mesh position={[w * 0.36, 1.02, 0.024]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.024, 0.024, 0.01, 16]} />
-          <meshStandardMaterial color={BRASS_HEX} roughness={0.26} metalness={0.86} />
-        </mesh>
-        <BeveledBox args={[0.11, 0.018, 0.016]} radius={0.005} position={[w * 0.36 - 0.04, 1.02, 0.044]}>
+        {/* Brushed brass barrel hinge knuckles along left jamb */}
+        {[h * 0.18, h * 0.5, h * 0.84].map((hy, idx) => (
+          <mesh key={idx} position={[-w / 2 + 0.006, hy, 0.028]}>
+            <cylinderGeometry args={[0.007, 0.007, 0.068, 12]} />
+            <meshStandardMaterial color={BRASS_HEX} roughness={0.24} metalness={0.9} />
+          </mesh>
+        ))}
+        {/* Architectural brass lever handle, key escutcheon & rose */}
+        <mesh position={[w * 0.36, 1.02, 0.026]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.026, 0.026, 0.01, 18]} />
           <meshStandardMaterial color={BRASS_HEX} roughness={0.24} metalness={0.88} />
+        </mesh>
+        <mesh position={[w * 0.36, 0.94, 0.025]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.017, 0.017, 0.008, 16]} />
+          <meshStandardMaterial color={BRASS_HEX} roughness={0.24} metalness={0.88} />
+        </mesh>
+        <BeveledBox args={[0.115, 0.018, 0.016]} radius={0.005} position={[w * 0.36 - 0.042, 1.02, 0.046]}>
+          <meshStandardMaterial color={BRASS_HEX} roughness={0.22} metalness={0.9} />
         </BeveledBox>
       </group>
     );
@@ -3769,54 +3966,88 @@ function RoomOpeningMesh({
     );
   }
 
-  // Window (layered exterior Abuja sky/terrace view behind reflective glass + chamfered mullions + brass latch + stone sill)
+  // Architectural Recessed Window: deep plaster reveal box + Abuja exterior courtyard vista
+  // + physical clearcoat double glazing + slim bronze thermally-broken mullions + honed travertine sill
   const exteriorTex = getWindowExteriorTexture(lightingPreset);
+  const sillPbr = getProceduralPbrMaps("travertine", 1.5, 0.6);
+  const revealDepth = 0.095;
   return (
     <group position={pos} rotation={[0, rotY, 0]}>
-      {/* Exterior daylight sky & architectural garden horizon */}
+      {/* Deep recessed masonry reveal surround (gives true architectural wall thickness) */}
+      <mesh position={[-w / 2 + 0.012, sill + h / 2, revealDepth * 0.38]} receiveShadow>
+        <boxGeometry args={[0.024, h + 0.04, revealDepth]} />
+        <meshStandardMaterial color="#EAE3D8" roughness={0.84} />
+      </mesh>
+      <mesh position={[w / 2 - 0.012, sill + h / 2, revealDepth * 0.38]} receiveShadow>
+        <boxGeometry args={[0.024, h + 0.04, revealDepth]} />
+        <meshStandardMaterial color="#EAE3D8" roughness={0.84} />
+      </mesh>
+      <mesh position={[0, sill + h - 0.012, revealDepth * 0.38]} receiveShadow>
+        <boxGeometry args={[w + 0.04, 0.024, revealDepth]} />
+        <meshStandardMaterial color="#DFD7CA" roughness={0.86} />
+      </mesh>
+
+      {/* Exterior Abuja sky, ridge, courtyard greenery & sunlit limestone terrace */}
       <mesh position={[0, sill + h / 2, -0.012]}>
         <planeGeometry args={[w - 0.04, h - 0.04]} />
         <meshStandardMaterial
           map={exteriorTex ?? undefined}
           color={exteriorTex ? "#FFFFFF" : mood.windowColor}
           emissive={mood.windowColor}
-          emissiveIntensity={mood.windowEmissive * 0.14}
+          emissiveIntensity={mood.windowEmissive * 0.22}
           roughness={0.85}
         />
       </mesh>
-      {/* Reflective interior architectural window glass pane */}
-      <mesh position={[0, sill + h / 2, 0.004]}>
-        <planeGeometry args={[w - 0.02, h - 0.02]} />
-        <meshStandardMaterial
+
+      {/* Physical double-glazed window glass catching crisp HDRI room reflections */}
+      <mesh position={[0, sill + h / 2, 0.012]}>
+        <planeGeometry args={[w - 0.03, h - 0.03]} />
+        <meshPhysicalMaterial
           color="#EAF3FA"
-          roughness={0.08}
-          metalness={0.18}
+          roughness={0.04}
+          metalness={0.04}
+          reflectivity={0.94}
+          clearcoat={1}
+          clearcoatRoughness={0.03}
+          envMapIntensity={1.7}
           transparent
-          opacity={0.14}
+          opacity={0.16}
         />
       </mesh>
-      <BeveledBox args={[0.048, h, 0.056]} radius={0.008} position={[-w / 2, sill + h / 2, 0.02]}>
-        <meshStandardMaterial color={frameColor} roughness={0.42} metalness={0.42} />
+
+      {/* Slim anodized bronze perimeter casement frame */}
+      <BeveledBox args={[0.046, h, 0.056]} radius={0.007} castShadow position={[-w / 2 + 0.018, sill + h / 2, 0.03]}>
+        <meshStandardMaterial color={frameColor} roughness={0.34} metalness={0.58} />
       </BeveledBox>
-      <BeveledBox args={[0.048, h, 0.056]} radius={0.008} position={[w / 2, sill + h / 2, 0.02]}>
-        <meshStandardMaterial color={frameColor} roughness={0.42} metalness={0.42} />
+      <BeveledBox args={[0.046, h, 0.056]} radius={0.007} castShadow position={[w / 2 - 0.018, sill + h / 2, 0.03]}>
+        <meshStandardMaterial color={frameColor} roughness={0.34} metalness={0.58} />
       </BeveledBox>
-      <BeveledBox args={[w + 0.06, 0.048, 0.056]} radius={0.008} position={[0, sill + h, 0.02]}>
-        <meshStandardMaterial color={frameColor} roughness={0.42} metalness={0.42} />
+      <BeveledBox args={[w + 0.04, 0.046, 0.056]} radius={0.007} castShadow position={[0, sill + h - 0.01, 0.03]}>
+        <meshStandardMaterial color={frameColor} roughness={0.34} metalness={0.58} />
       </BeveledBox>
-      {/* Protruding chamfered limestone/travertine window sill */}
-      <BeveledBox args={[w + 0.12, 0.046, 0.1]} radius={0.011} receiveShadow position={[0, sill, 0.038]}>
-        <meshStandardMaterial color="#DFD6C7" roughness={0.55} />
+
+      {/* Protruding honed vein-cut travertine window sill + underside shadow reveal */}
+      <BeveledBox args={[w + 0.14, 0.048, 0.145]} radius={0.009} castShadow receiveShadow position={[0, sill, 0.056]}>
+        <meshStandardMaterial
+          color="#DFD4C2"
+          map={sillPbr.map}
+          roughness={0.44}
+        />
       </BeveledBox>
-      {/* Vertical center mullion + upper transom bar + brass casement handle */}
-      <BeveledBox args={[0.032, h, 0.044]} radius={0.005} position={[0, sill + h / 2, 0.02]}>
-        <meshStandardMaterial color={frameColor} roughness={0.42} metalness={0.42} />
+      <mesh position={[0, sill - 0.028, 0.03]}>
+        <boxGeometry args={[w + 0.11, 0.009, 0.075]} />
+        <meshStandardMaterial color="#1F1A17" roughness={0.95} />
+      </mesh>
+
+      {/* Vertical center mullion + upper transom bar + satin brass casement espagnolette handle */}
+      <BeveledBox args={[0.03, h, 0.046]} radius={0.005} castShadow position={[0, sill + h / 2, 0.03]}>
+        <meshStandardMaterial color={frameColor} roughness={0.34} metalness={0.58} />
       </BeveledBox>
-      <BeveledBox args={[w - 0.04, 0.026, 0.04]} radius={0.004} position={[0, sill + h * 0.74, 0.02]}>
-        <meshStandardMaterial color={frameColor} roughness={0.42} metalness={0.42} />
+      <BeveledBox args={[w - 0.04, 0.025, 0.042]} radius={0.004} castShadow position={[0, sill + h * 0.74, 0.03]}>
+        <meshStandardMaterial color={frameColor} roughness={0.34} metalness={0.58} />
       </BeveledBox>
-      <BeveledBox args={[0.014, 0.085, 0.022]} radius={0.004} position={[0.032, sill + h * 0.42, 0.048]}>
-        <meshStandardMaterial color={BRASS_HEX} roughness={0.26} metalness={0.86} />
+      <BeveledBox args={[0.014, 0.09, 0.022]} radius={0.004} position={[0.03, sill + h * 0.42, 0.058]}>
+        <meshStandardMaterial color={BRASS_HEX} roughness={0.24} metalness={0.9} />
       </BeveledBox>
     </group>
   );
@@ -3986,6 +4217,60 @@ export function SceneObjectsLayer({
     [doc.objects],
   );
 
+  // Automatic O(1) PBR material enricher: binds paired bumpMap + roughnessMap and calibrates
+  // physical envMapIntensity across every furniture mesh, cabinet, lamp, textile, and metal.
+  useLayoutEffect(() => {
+    const root = layerGroupRef.current;
+    if (!root) return;
+    let mutated = false;
+
+    root.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+        let dirty = false;
+
+        if (m.map && !m.bumpMap) {
+          const paired = resolvePairedPbrForTexture(m.map);
+          if (paired) {
+            m.bumpMap = paired.bumpMap;
+            m.bumpScale = paired.bumpScale;
+            if (!m.roughnessMap) {
+              m.roughnessMap = paired.roughnessMap;
+            }
+            dirty = true;
+          }
+        }
+
+        // Calibrate HDRI IBL reflection strength per physical material class (skip custom high-spec glass/mirrors)
+        if (!m.userData.pbrEnvCalibrated) {
+          if (m.envMapIntensity === 1) {
+            if (m.metalness >= 0.65) {
+              m.envMapIntensity = 1.38;
+            } else if (m.roughness <= 0.34) {
+              m.envMapIntensity = 1.12;
+            } else if (m.roughness >= 0.76) {
+              m.envMapIntensity = 0.48;
+            } else {
+              m.envMapIntensity = 0.85;
+            }
+          }
+          m.userData.pbrEnvCalibrated = true;
+        }
+
+        if (dirty) {
+          m.needsUpdate = true;
+          mutated = true;
+        }
+      }
+    });
+
+    if (mutated) {
+      invalidate();
+    }
+  }, [doc, visibleObjects, invalidate]);
+
   return (
     <group ref={layerGroupRef} name="scene_objects_layer">
       {/* Architectural Door, Window & Archway Openings */}
@@ -4038,24 +4323,42 @@ export function SceneObjectsLayer({
                 onHoverObject?.(null, obj.id);
               }}
             >
-              {/* Soft grounded contact-shadow decal (non-raycastable so it never steals clicks) */}
+              {/* Dual-stage grounded architectural contact-shadow decals (ambient skirt + tight core) */}
               {obj.anchor === "floor" &&
                 obj.category !== "rug" &&
                 shadowDecalTex && (
-                  <mesh
-                    position={[0, 0.005, 0]}
-                    rotation={[-Math.PI / 2, 0, 0]}
-                    scale={[obj.dimsM.w * 1.12, obj.dimsM.d * 1.12, 1]}
-                    raycast={() => null}
-                  >
-                    <primitive object={SHADOW_DECAL_GEO} attach="geometry" />
-                    <meshBasicMaterial
-                      map={shadowDecalTex}
-                      transparent
-                      opacity={0.45}
-                      depthWrite={false}
-                    />
-                  </mesh>
+                  <>
+                    <mesh
+                      position={[0, 0.004, 0]}
+                      rotation={[-Math.PI / 2, 0, 0]}
+                      scale={[obj.dimsM.w * 1.18, obj.dimsM.d * 1.18, 1]}
+                      raycast={() => null}
+                    >
+                      <primitive object={SHADOW_DECAL_GEO} attach="geometry" />
+                      <meshBasicMaterial
+                        map={shadowDecalTex}
+                        transparent
+                        opacity={0.56}
+                        depthWrite={false}
+                      />
+                    </mesh>
+                    {obj.dimsM.w * obj.dimsM.d >= 0.35 && (
+                      <mesh
+                        position={[0, 0.005, 0]}
+                        rotation={[-Math.PI / 2, 0, 0]}
+                        scale={[obj.dimsM.w * 0.9, obj.dimsM.d * 0.9, 1]}
+                        raycast={() => null}
+                      >
+                        <primitive object={SHADOW_DECAL_GEO} attach="geometry" />
+                        <meshBasicMaterial
+                          map={shadowDecalTex}
+                          transparent
+                          opacity={0.34}
+                          depthWrite={false}
+                        />
+                      </mesh>
+                    )}
+                  </>
                 )}
 
               <CatalogObjectSilhouette

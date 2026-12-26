@@ -15,6 +15,7 @@ export type RoomLightRig = {
   preset: LightingPreset;
   background: string;
   exposure: number;
+  environmentIntensity: number;
   groups: LightingPresetWeights;
   hemisphere: {
     skyColor: string;
@@ -82,38 +83,43 @@ const PRESET_ATMOSPHERE: Record<
   {
     background: string;
     exposure: number;
+    envIntensity: number;
     hemiSky: string;
     hemiGround: string;
     fillColor: string;
   }
 > = {
   daylight: {
-    background: "#EFECE6",
-    exposure: 1.2,
-    hemiSky: "#FFFDF9",
-    hemiGround: "#D6C8B6",
-    fillColor: "#F9F6F0",
+    background: "#EAE5DC",
+    exposure: 1.09,
+    envIntensity: 0.72,
+    hemiSky: "#F7FAFF",
+    hemiGround: "#C9B79F",
+    fillColor: "#F6EFE4",
   },
   golden: {
-    background: "#E8E0D4",
-    exposure: 1.16,
-    hemiSky: "#FFE5C2",
-    hemiGround: "#C5A382",
-    fillColor: "#FFE8CA",
+    background: "#DED3C3",
+    exposure: 1.08,
+    envIntensity: 0.64,
+    hemiSky: "#FFD8A8",
+    hemiGround: "#AD8763",
+    fillColor: "#FFE2BC",
   },
   evening: {
-    background: "#3C3432",
-    exposure: 1.14,
-    hemiSky: "#B8C6DE",
-    hemiGround: "#7D6554",
-    fillColor: "#E4D5C4",
+    background: "#2C2524",
+    exposure: 1.06,
+    envIntensity: 0.42,
+    hemiSky: "#8DA4CC",
+    hemiGround: "#6B5242",
+    fillColor: "#D9C3AC",
   },
   night: {
-    background: "#262222",
-    exposure: 1.12,
-    hemiSky: "#8496B6",
-    hemiGround: "#54453C",
-    fillColor: "#D6C6B4",
+    background: "#1A1718",
+    exposure: 1.04,
+    envIntensity: 0.3,
+    hemiSky: "#5C7196",
+    hemiGround: "#3F322B",
+    fillColor: "#C7B29B",
   },
 };
 
@@ -152,19 +158,38 @@ export function getRoomLightRig(
     lamps: { intensity: wLamps, colour: presetWeights.lamps.colour },
   };
 
-  // Balanced studio architectural bounce keeps dark finishes and deep corners crisp and legible
+  // Physically balanced architectural rig paired with PMREM IBL environment bounce:
+  // keeps shadows sculpted, dark wood/marble rich, and ivory bouclé never blown out.
   const hemiIntensity =
-    (preset === "night" ? 0.42 : 0.46) + 0.68 * wDaylight + 0.18 * wCeiling + 0.14 * wLamps;
-  const keyIntensity = 0.28 + 1.32 * wDaylight;
-  const fillIntensity = 0.26 + 0.36 * wDaylight + 0.14 * wCeiling;
-  const ceilingIntensity = 1.65 * wCeiling + (wCeiling === 0 ? 0.16 * wDaylight : 0);
-  const lampPrimaryIntensity = 1.85 * wLamps;
-  const lampSecondaryIntensity = 1.05 * wLamps;
+    (preset === "night" ? 0.2 : preset === "evening" ? 0.26 : 0.34) +
+    0.42 * wDaylight +
+    0.14 * wCeiling +
+    0.1 * wLamps;
+  const keyIntensity =
+    (preset === "night" ? 0.14 : 0.2) +
+    (preset === "golden" ? 1.85 : 1.55) * wDaylight;
+  const fillIntensity = 0.14 + 0.24 * wDaylight + 0.12 * wCeiling;
+  const ceilingIntensity = 2.15 * wCeiling + (wCeiling === 0 ? 0.12 * wDaylight : 0);
+  const lampPrimaryIntensity = 2.6 * wLamps;
+  const lampSecondaryIntensity = 1.65 * wLamps;
+  const environmentIntensity = Math.max(
+    0.18,
+    atmosphere.envIntensity * (0.45 + 0.42 * wDaylight + 0.18 * wCeiling + 0.14 * wLamps),
+  );
+
+  // Golden hour lowers sun elevation for longer, cinematic interior shadows
+  const keyPos: readonly [number, number, number] =
+    preset === "golden"
+      ? [-3.4, 2.35, 1.85]
+      : preset === "evening" || preset === "night"
+        ? [-2.8, 3.1, 1.5]
+        : [-2.9, 3.55, 1.8];
 
   return {
     preset,
     background: atmosphere.background,
     exposure: atmosphere.exposure,
+    environmentIntensity,
     groups: resolvedGroups,
     hemisphere: {
       skyColor: atmosphere.hemiSky,
@@ -174,27 +199,27 @@ export function getRoomLightRig(
     keyLight: {
       color: presetWeights.daylight.colour,
       intensity: keyIntensity,
-      position: [-2.5, 3.6, 1.9],
+      position: keyPos,
     },
     fillLight: {
       color: atmosphere.fillColor,
       intensity: fillIntensity,
-      position: [2.5, 2.3, 1.6],
+      position: [2.6, 2.1, 1.7],
     },
     ceilingLight: {
       color: presetWeights.ceiling.colour,
       intensity: ceilingIntensity,
-      position: [0, 2.58, -0.1],
+      position: [0, 2.55, -0.1],
     },
     lampPrimary: {
       color: presetWeights.lamps.colour,
       intensity: lampPrimaryIntensity,
-      position: [1.42, 1.55, -1.0],
+      position: [1.45, 1.52, -0.95],
     },
     lampSecondary: {
       color: presetWeights.lamps.colour,
       intensity: lampSecondaryIntensity,
-      position: [-1.5, 1.35, -0.9],
+      position: [-1.45, 1.38, -0.88],
     },
   };
 }

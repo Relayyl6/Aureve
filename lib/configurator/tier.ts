@@ -42,18 +42,18 @@ export function getTierRenderProfile(tier: Exclude<DeviceTier, "T3">): TierRende
   if (tier === "T1") {
     return {
       dpr: [1, 2],
-      shadowMapSize: 1024,
-      shadowRadius: 3,
-      shadowBias: -0.0004,
-      shadowNormalBias: 0.03,
+      shadowMapSize: 2048,
+      shadowRadius: 3.5,
+      shadowBias: -0.00022,
+      shadowNormalBias: 0.018,
     };
   }
   return {
     dpr: [1, 1.5],
-    shadowMapSize: 512,
-    shadowRadius: 2.5,
-    shadowBias: -0.0004,
-    shadowNormalBias: 0.03,
+    shadowMapSize: 1024,
+    shadowRadius: 2.8,
+    shadowBias: -0.0003,
+    shadowNormalBias: 0.022,
   };
 }
 
