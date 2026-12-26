@@ -45,6 +45,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
   const [hidden, setHidden] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMounted, setPaletteMounted] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
 
@@ -82,6 +83,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         void loadCommandPalette();
+        setPaletteMounted(true);
         setPaletteOpen((prev) => !prev);
       } else if (e.key === "Escape" && menuOpen) {
         setMenuOpen(false);
@@ -163,6 +165,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
               onPointerEnter={() => void loadCommandPalette()}
               onClick={() => {
                 void loadCommandPalette();
+                setPaletteMounted(true);
                 setPaletteOpen((prev) => !prev);
               }}
               aria-label="Search rooms, items, and materials (Ctrl K)"
@@ -247,7 +250,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
         </Suspense>
       ) : null}
 
-      {paletteOpen ? (
+      {paletteMounted || paletteOpen ? (
         <Suspense fallback={null}>
           <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         </Suspense>

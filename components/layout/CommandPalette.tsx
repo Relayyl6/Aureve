@@ -214,8 +214,47 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, flatEntries, clampedIndex, handleClose, handleSelectEntry]);
 
-  if (!open) return null;
+  const [rendered, setRendered] = useState(open);
+  const [visible, setVisible] = useState(open && isReduced);
+  const [prevOpen, setPrevOpen] = useState(open);
 
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setRendered(true);
+      setVisible(isReduced);
+    } else {
+      setVisible(false);
+      if (isReduced) {
+        setRendered(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (open) {
+      if (isReduced) return;
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setVisible(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    }
+    if (!rendered) return;
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+    }, isReduced ? 0 : 230);
+    return () => window.clearTimeout(timer);
+  }, [isReduced, open, rendered]);
+
+  if (!rendered) return null;
+
+  const isShown = visible;
   const activeDescendantId =
     flatEntries[clampedIndex] ? `palette-opt-${flatEntries[clampedIndex]!.id}` : undefined;
 
@@ -227,6 +266,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const panelLeft = anchorRect
     ? Math.max(12, Math.min(desiredLeft, vw - panelW - 12))
     : undefined;
+  const originX =
+    anchorRect && panelLeft !== undefined
+      ? Math.max(48, Math.min(panelW - 48, Math.round(anchorRect.left + anchorRect.width / 2 - panelLeft)))
+      : panelW - 72;
   const neckLeft = anchorRect ? anchorRect.left : 0;
   const neckWidth = anchorRect ? anchorRect.width : 0;
   const neckTop = anchorRect ? Math.round(anchorRect.top + anchorRect.height * 0.48) : 0;
@@ -240,7 +283,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[48]"
+      aria-hidden={!isShown}
+      className={`fixed inset-0 z-[48] ${isShown ? "pointer-events-auto" : "pointer-events-none"}`}
       role="presentation"
     >
       {/* Clear neutral click-outside overlay (never tints the page background pink) */}
@@ -248,16 +292,32 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         aria-hidden="true"
         onClick={handleClose}
         className={`fixed inset-0 z-40 ${
-          isDark ? "bg-black/32" : "bg-transparent"
-        } ${isReduced ? "" : "transition-opacity duration-200"}`}
+          isDark ? "bg-black/32 backdrop-blur-[2px]" : "bg-black/[0.04] backdrop-blur-[1px]"
+        } ${isReduced ? "" : "transition-opacity duration-250 ease-out"} ${
+          isShown ? "opacity-100" : "opacity-0"
+        }`}
       />
 
-      {/* Seamless vector-filleted bridge collar descending from behind the unchanged Search button into the panel */}
+      {/* Seamless vector-filleted bridge collar descending smoothly from behind the Search pill */}
       {anchorRect ? (
-        <>
+        <div
+          aria-hidden="true"
+          style={{
+            transformOrigin: `${neckLeft + neckWidth / 2}px ${neckTop}px`,
+            transform: isReduced
+              ? undefined
+              : isShown
+                ? "scaleY(1)"
+                : "scaleY(0.18)",
+            opacity: isShown ? 1 : 0,
+            transition: isReduced
+              ? "none"
+              : "transform 280ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease-out",
+          }}
+          className="pointer-events-none fixed inset-0 z-[51] will-change-transform"
+        >
           {/* Straight upper bridge with left/right 1px borders ending cleanly at fillet tangent y = collarTop */}
           <div
-            aria-hidden="true"
             style={{
               left: `${neckLeft}px`,
               top: `${neckTop}px`,
@@ -267,11 +327,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               borderLeft: `1px solid ${stemBorderHex}`,
               borderRight: `1px solid ${stemBorderHex}`,
             }}
-            className="pointer-events-none fixed z-[51]"
+            className="pointer-events-none fixed"
           />
           {/* Borderless lower flare collar extending 2px past panelTop to erase panel top border ONLY across the stem opening */}
           <div
-            aria-hidden="true"
             style={{
               left: `${neckLeft}px`,
               top: `${collarTop}px`,
@@ -279,7 +338,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               height: "15px",
               backgroundColor: stemSurfaceHex,
             }}
-            className="pointer-events-none fixed z-[51]"
+            className="pointer-events-none fixed"
           >
             {/* Crisp SVG left concave shoulder fillet — tangent to stem left border at y=0 and panel top border at y=13.5 */}
             {hasLeftRoom ? (
@@ -319,7 +378,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               />
             )}
           </div>
-        </>
+        </div>
       ) : null}
 
       <div
@@ -344,9 +403,21 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           role="dialog"
           aria-modal="true"
           aria-label="Search Auréve Studio"
-          className={`pointer-events-auto w-full overflow-hidden rounded-[22px] border backdrop-blur-2xl ${
-            isReduced ? "" : "transition-all duration-200 ease-out"
-          } ${
+          style={{
+            transformOrigin: `${originX}px 0px`,
+            transform: isReduced
+              ? undefined
+              : isShown
+                ? "translate3d(0, 0, 0) scale(1)"
+                : "translate3d(0, -14px, 0) scale(0.94)",
+            opacity: isShown ? 1 : 0,
+            transition: isReduced
+              ? "none"
+              : isShown
+                ? "transform 320ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease-out"
+                : "transform 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms ease-in",
+          }}
+          className={`pointer-events-auto w-full overflow-hidden rounded-[22px] border backdrop-blur-2xl will-change-transform ${
             isDark
               ? "border-[#E3C27A]/30 bg-[#1C070F] text-[#FAF9F6] shadow-[0_24px_56px_-16px_rgba(0,0,0,0.75)]"
               : "border-[#DFD5C6] bg-[#FCF9F3] text-[#2A0C16] shadow-[0_22px_52px_-16px_rgba(42,12,22,0.18)]"
