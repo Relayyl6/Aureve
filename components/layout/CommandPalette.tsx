@@ -248,7 +248,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     if (!rendered) return;
     const timer = window.setTimeout(() => {
       setRendered(false);
-    }, isReduced ? 0 : 230);
+    }, isReduced ? 0 : 210);
     return () => window.clearTimeout(timer);
   }, [isReduced, open, rendered]);
 
@@ -266,13 +266,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const panelLeft = anchorRect
     ? Math.max(12, Math.min(desiredLeft, vw - panelW - 12))
     : undefined;
-  const originX =
-    anchorRect && panelLeft !== undefined
-      ? Math.max(48, Math.min(panelW - 48, Math.round(anchorRect.left + anchorRect.width / 2 - panelLeft)))
-      : panelW - 72;
   const neckLeft = anchorRect ? anchorRect.left : 0;
   const neckWidth = anchorRect ? anchorRect.width : 0;
   const neckTop = anchorRect ? Math.round(anchorRect.top + anchorRect.height * 0.48) : 0;
+  const anchorCenterX = anchorRect
+    ? Math.round(anchorRect.left + anchorRect.width / 2)
+    : Math.round(vw - 88);
+  const anchorCenterY = anchorRect
+    ? Math.round(anchorRect.top + anchorRect.height * 0.5)
+    : 34;
   // Upper straight neck ends right at panelTop - 13 where the 14px SVG corner fillets take over cleanly
   const collarTop = panelTop - 13;
   const straightNeckHeight = Math.max(2, collarTop - neckTop);
@@ -284,145 +286,134 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   return (
     <div
       aria-hidden={!isShown}
-      className={`fixed inset-0 z-[48] ${isShown ? "pointer-events-auto" : "pointer-events-none"}`}
+      className={`fixed inset-0 z-[42] ${isShown ? "pointer-events-auto" : "pointer-events-none"}`}
       role="presentation"
     >
       {/* Clear neutral click-outside overlay (never tints the page background pink) */}
       <div
         aria-hidden="true"
         onClick={handleClose}
-        className={`fixed inset-0 z-40 ${
+        className={`fixed inset-0 z-0 ${
           isDark ? "bg-black/32 backdrop-blur-[2px]" : "bg-black/[0.04] backdrop-blur-[1px]"
-        } ${isReduced ? "" : "transition-opacity duration-250 ease-out"} ${
+        } ${isReduced ? "" : "transition-opacity duration-200 ease-out"} ${
           isShown ? "opacity-100" : "opacity-0"
         }`}
       />
 
-      {/* Seamless vector-filleted bridge collar descending smoothly from behind the Search pill */}
-      {anchorRect ? (
-        <div
-          aria-hidden="true"
-          style={{
-            transformOrigin: `${neckLeft + neckWidth / 2}px ${neckTop}px`,
-            transform: isReduced
-              ? undefined
-              : isShown
-                ? "scaleY(1)"
-                : "scaleY(0.18)",
-            opacity: isShown ? 1 : 0,
-            transition: isReduced
-              ? "none"
-              : "transform 280ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease-out",
-          }}
-          className="pointer-events-none fixed inset-0 z-[51] will-change-transform"
-        >
-          {/* Straight upper bridge with left/right 1px borders ending cleanly at fillet tangent y = collarTop */}
-          <div
-            style={{
-              left: `${neckLeft}px`,
-              top: `${neckTop}px`,
-              width: `${neckWidth}px`,
-              height: `${straightNeckHeight}px`,
-              backgroundColor: stemSurfaceHex,
-              borderLeft: `1px solid ${stemBorderHex}`,
-              borderRight: `1px solid ${stemBorderHex}`,
-            }}
-            className="pointer-events-none fixed"
-          />
-          {/* Borderless lower flare collar extending 2px past panelTop to erase panel top border ONLY across the stem opening */}
-          <div
-            style={{
-              left: `${neckLeft}px`,
-              top: `${collarTop}px`,
-              width: `${neckWidth}px`,
-              height: "15px",
-              backgroundColor: stemSurfaceHex,
-            }}
-            className="pointer-events-none fixed"
-          >
-            {/* Crisp SVG left concave shoulder fillet — tangent to stem left border at y=0 and panel top border at y=13.5 */}
-            {hasLeftRoom ? (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                fill="none"
-                className="absolute top-0 -left-[13px]"
-              >
-                <path d="M 13.5 0 A 13.5 13.5 0 0 1 0 13.5 L 0 14 L 14 14 Z" fill={stemSurfaceHex} />
-                <path d="M 13.5 0 A 13.5 13.5 0 0 1 0 13.5" stroke={stemBorderHex} strokeWidth="1" />
-              </svg>
-            ) : (
-              <span
-                style={{ backgroundColor: stemBorderHex }}
-                className="absolute top-0 bottom-[1px] left-0 w-px"
-              />
-            )}
-
-            {/* Crisp SVG right concave shoulder fillet — tangent to stem right border at y=0 and panel top border at y=13.5 */}
-            {hasRightRoom ? (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                fill="none"
-                className="absolute top-0 -right-[13px]"
-              >
-                <path d="M 0.5 0 A 13.5 13.5 0 0 0 14 13.5 L 14 14 L 0 14 Z" fill={stemSurfaceHex} />
-                <path d="M 0.5 0 A 13.5 13.5 0 0 0 14 13.5" stroke={stemBorderHex} strokeWidth="1" />
-              </svg>
-            ) : (
-              <span
-                style={{ backgroundColor: stemBorderHex }}
-                className="absolute top-0 right-0 bottom-[1px] w-px"
-              />
-            )}
-          </div>
-        </div>
-      ) : null}
-
+      {/* Unified animated rig: panel + concave vector bridge collar stay pixel-locked on both enter and exit */}
       <div
-        style={
-          anchorRect && panelLeft !== undefined
-            ? {
-                position: "fixed",
-                top: `${panelTop}px`,
-                left: `${panelLeft}px`,
-                width: `${panelW}px`,
-              }
-            : undefined
-        }
-        className={`pointer-events-none z-50 ${
-          anchorRect && panelLeft !== undefined
-            ? ""
-            : "relative mx-auto flex max-w-[1440px] justify-end px-3 pt-[70px] sm:px-6 lg:px-8"
-        }`}
+        style={{
+          transformOrigin: `${anchorCenterX}px ${anchorCenterY}px`,
+          transform: isReduced
+            ? undefined
+            : isShown
+              ? "translate3d(0, 0, 0) scale(1)"
+              : "translate3d(0, -10px, 0) scale(0.96)",
+          opacity: isShown ? 1 : 0,
+          transition: isReduced
+            ? "none"
+            : isShown
+              ? "transform 280ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease-out"
+              : "transform 190ms cubic-bezier(0.32, 0, 0.2, 1), opacity 160ms ease-out",
+        }}
+        className="pointer-events-none fixed inset-0 z-10 will-change-transform"
       >
+        {/* Seamless vector-filleted bridge collar descending smoothly from behind the Search pill */}
+        {anchorRect ? (
+          <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-10">
+            {/* Straight upper bridge with left/right 1px borders ending cleanly at fillet tangent y = collarTop */}
+            <div
+              style={{
+                left: `${neckLeft}px`,
+                top: `${neckTop}px`,
+                width: `${neckWidth}px`,
+                height: `${straightNeckHeight}px`,
+                backgroundColor: stemSurfaceHex,
+                borderLeft: `1px solid ${stemBorderHex}`,
+                borderRight: `1px solid ${stemBorderHex}`,
+              }}
+              className="pointer-events-none fixed"
+            />
+            {/* Borderless lower flare collar extending 2px past panelTop to erase panel top border ONLY across the stem opening */}
+            <div
+              style={{
+                left: `${neckLeft}px`,
+                top: `${collarTop}px`,
+                width: `${neckWidth}px`,
+                height: "15px",
+                backgroundColor: stemSurfaceHex,
+              }}
+              className="pointer-events-none fixed"
+            >
+              {/* Crisp SVG left concave shoulder fillet — tangent to stem left border at y=0 and panel top border at y=13.5 */}
+              {hasLeftRoom ? (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  className="absolute top-0 -left-[13px]"
+                >
+                  <path d="M 13.5 0 A 13.5 13.5 0 0 1 0 13.5 L 0 14 L 14 14 Z" fill={stemSurfaceHex} />
+                  <path d="M 13.5 0 A 13.5 13.5 0 0 1 0 13.5" stroke={stemBorderHex} strokeWidth="1" />
+                </svg>
+              ) : (
+                <span
+                  style={{ backgroundColor: stemBorderHex }}
+                  className="absolute top-0 bottom-[1px] left-0 w-px"
+                />
+              )}
+
+              {/* Crisp SVG right concave shoulder fillet — tangent to stem right border at y=0 and panel top border at y=13.5 */}
+              {hasRightRoom ? (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 14 14"
+                  fill="none"
+                  className="absolute top-0 -right-[13px]"
+                >
+                  <path d="M 0.5 0 A 13.5 13.5 0 0 0 14 13.5 L 14 14 L 0 14 Z" fill={stemSurfaceHex} />
+                  <path d="M 0.5 0 A 13.5 13.5 0 0 0 14 13.5" stroke={stemBorderHex} strokeWidth="1" />
+                </svg>
+              ) : (
+                <span
+                  style={{ backgroundColor: stemBorderHex }}
+                  className="absolute top-0 right-0 bottom-[1px] w-px"
+                />
+              )}
+            </div>
+          </div>
+        ) : null}
+
         <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Search Auréve Studio"
-          style={{
-            transformOrigin: `${originX}px 0px`,
-            transform: isReduced
-              ? undefined
-              : isShown
-                ? "translate3d(0, 0, 0) scale(1)"
-                : "translate3d(0, -14px, 0) scale(0.94)",
-            opacity: isShown ? 1 : 0,
-            transition: isReduced
-              ? "none"
-              : isShown
-                ? "transform 320ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms ease-out"
-                : "transform 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 180ms ease-in",
-          }}
-          className={`pointer-events-auto w-full overflow-hidden rounded-[22px] border backdrop-blur-2xl will-change-transform ${
-            isDark
-              ? "border-[#E3C27A]/30 bg-[#1C070F] text-[#FAF9F6] shadow-[0_24px_56px_-16px_rgba(0,0,0,0.75)]"
-              : "border-[#DFD5C6] bg-[#FCF9F3] text-[#2A0C16] shadow-[0_22px_52px_-16px_rgba(42,12,22,0.18)]"
+          style={
+            anchorRect && panelLeft !== undefined
+              ? {
+                  position: "fixed",
+                  top: `${panelTop}px`,
+                  left: `${panelLeft}px`,
+                  width: `${panelW}px`,
+                }
+              : undefined
+          }
+          className={`pointer-events-none z-0 ${
+            anchorRect && panelLeft !== undefined
+              ? ""
+              : "relative mx-auto flex max-w-[1440px] justify-end px-3 pt-[70px] sm:px-6 lg:px-8"
           }`}
         >
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search Auréve Studio"
+            className={`pointer-events-auto w-full overflow-hidden rounded-[22px] border ${
+              isDark
+                ? "border-[#E3C27A]/30 bg-[#1C070F] text-[#FAF9F6] shadow-[0_24px_56px_-16px_rgba(0,0,0,0.75)]"
+                : "border-[#DFD5C6] bg-[#FCF9F3] text-[#2A0C16] shadow-[0_22px_52px_-16px_rgba(42,12,22,0.18)]"
+            }`}
+          >
         {/* Outline-free Search Bar Row */}
         <div
           className={`flex items-center gap-3 border-b px-5 py-4 ${
@@ -584,6 +575,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               })}
             </div>
             )}
+          </div>
           </div>
         </div>
       </div>

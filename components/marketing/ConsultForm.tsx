@@ -538,18 +538,18 @@ export function ConsultForm({
   return (
     <>
       <div className="grid w-full max-w-full gap-10 lg:grid-cols-12 lg:items-start lg:gap-12">
-        {/* LEFT COLUMN: Collapsible Attached 3D Studio Brief (stays sticky while collapsed) */}
+        {/* LEFT COLUMN: Collapsible Attached 3D Studio Brief (always sticky on desktop; sticky when collapsed on mobile) */}
         <div
-          className={`min-w-0 space-y-5 lg:col-span-5 ${
-            !briefExpanded ? "sticky top-[68px] z-20 sm:top-[78px] lg:top-[84px]" : ""
+          className={`min-w-0 space-y-5 lg:sticky lg:top-[84px] lg:z-20 lg:col-span-5 lg:self-start ${
+            !briefExpanded ? "sticky top-[68px] z-20 sm:top-[78px]" : ""
           }`}
         >
           {showBriefCard ? (
             <section
               aria-label="Your Studio Design Brief"
-              className={`glass-surface w-full max-w-full overflow-hidden rounded-2xl border border-[#DFD7CB] backdrop-blur-xl transition-shadow [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#260A14]/88 ${
+              className={`glass-surface no-scrollbar w-full max-w-full rounded-2xl border border-[#DFD7CB] backdrop-blur-xl transition-shadow lg:max-h-[calc(100dvh-108px)] lg:overflow-y-auto [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#260A14]/88 ${
                 !briefExpanded
-                  ? "bg-white/94 shadow-[0_14px_34px_-14px_rgba(24,10,15,0.16)] [[data-appearance=burgundy]_&]:shadow-[0_16px_38px_-14px_rgba(0,0,0,0.62)]"
+                  ? "overflow-hidden bg-white/94 shadow-[0_14px_34px_-14px_rgba(24,10,15,0.16)] [[data-appearance=burgundy]_&]:shadow-[0_16px_38px_-14px_rgba(0,0,0,0.62)]"
                   : "bg-white/85 shadow-[0_8px_30px_-14px_rgba(24,10,15,0.08)] [[data-appearance=burgundy]_&]:shadow-[0_14px_36px_-14px_rgba(0,0,0,0.5)]"
               }`}
             >

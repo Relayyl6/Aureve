@@ -455,6 +455,14 @@ export function HomeAnimatedSections() {
         </div>
       </section>
 
+      {/* Architectural breathing space between the furniture showcase strip and The Lookbook */}
+      <div
+        aria-hidden="true"
+        className="bg-[var(--surface-page)] px-5 py-10 sm:px-8 sm:py-16"
+      >
+        <div className="mx-auto h-px max-w-[1380px] bg-[var(--border-subtle)]" />
+      </div>
+
       {/* Part 2: The Lookbook — Concept Studies Infinite Bento + Designer's Eye Inspection */}
       <LookbookSection />
 

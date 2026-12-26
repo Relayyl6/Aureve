@@ -105,7 +105,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
   return (
     <>
       <header
-        className={`${pathname === "/" || isStudio || pathname.startsWith("/contact") ? "fixed inset-x-0" : "sticky"} pointer-events-none top-0 ${paletteOpen ? "z-[55]" : "z-40"} border-none bg-transparent ${
+        className={`${pathname === "/" || isStudio || pathname.startsWith("/contact") ? "fixed inset-x-0" : "sticky"} pointer-events-none top-0 z-[45] border-none bg-transparent ${
           isReduced ? "" : "transition-transform duration-300"
         } ${isHidden ? "-translate-y-full" : "translate-y-0"}`}
       >
