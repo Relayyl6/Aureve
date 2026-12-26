@@ -67,6 +67,23 @@ export type ConsultationEmailStudioSpec = {
   studioNotes?: string;
 };
 
+export type ConsultationEmailInquiryContext = {
+  kind: "lookbook" | "gallery";
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  imageSrc?: string;
+  description?: string;
+  materials?: string;
+  lighting?: string;
+  dimensions?: string;
+  artist?: string;
+  year?: string;
+  themeId?: string;
+  swatches?: Array<{ hex: string; name: string }>;
+  sourceUrl?: string;
+};
+
 export type ConsultationEmailPayload = {
   enquiryId: string;
   name: string;
@@ -79,6 +96,7 @@ export type ConsultationEmailPayload = {
   designUrl?: string;
   roomBrief?: ConsultationEmailRoomBrief;
   studioSpec?: ConsultationEmailStudioSpec;
+  inquiryContext?: ConsultationEmailInquiryContext;
   aiDossier?: ConsultationEmailAiDossier;
   previewImages?: ConsultationEmailPreviewImage[];
   customArtwork?: ConsultationEmailCustomArtwork;
@@ -384,6 +402,38 @@ function buildOwnerEmailHtml(
     `
       : "";
 
+  const inquiryContextHtml = payload.inquiryContext
+    ? (() => {
+        const ic = payload.inquiryContext;
+        const swatchesHtml =
+          ic.swatches && ic.swatches.length > 0
+            ? `<div style="margin:10px 0 0;">${ic.swatches
+                .map(
+                  (s) =>
+                    `<span style="display:inline-flex;align-items:center;gap:5px;margin:0 8px 4px 0;font-size:11px;color:#3E2A31;"><span style="display:inline-block;width:11px;height:11px;border-radius:999px;background:${escapeHtml(s.hex)};border:1px solid rgba(24,10,15,0.2);"></span>${escapeHtml(s.name)}</span>`,
+                )
+                .join("")}</div>`
+            : "";
+        return `
+          <div style="margin:18px 0 0;padding:16px 18px;border:1px solid #DFD5C6;border-radius:12px;background:#FAF7F2;">
+            <p style="margin:0 0 6px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
+              ${escapeHtml(ic.badge || (ic.kind === "lookbook" ? "INQUIRED LOOKBOOK STUDY" : "INQUIRED GALLERY ARTWORK"))}
+            </p>
+            <h3 style="margin:0;font-size:18px;font-weight:500;color:#2A0C16;">
+              ${escapeHtml(ic.title)}
+            </h3>
+            ${ic.subtitle ? `<p style="margin:3px 0 0;font-size:12px;color:#6E5C62;">${escapeHtml(ic.subtitle)}</p>` : ""}
+            ${ic.description ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.58;color:#2C1A20;">${escapeHtml(ic.description)}</p>` : ""}
+            ${ic.materials ? `<p style="margin:8px 0 0;font-size:12px;color:#4A353B;"><strong>Materials:</strong> ${escapeHtml(ic.materials)}</p>` : ""}
+            ${ic.lighting ? `<p style="margin:4px 0 0;font-size:12px;color:#4A353B;"><strong>Lighting:</strong> ${escapeHtml(ic.lighting)}</p>` : ""}
+            ${ic.artist ? `<p style="margin:4px 0 0;font-size:12px;color:#4A353B;"><strong>Artist:</strong> ${escapeHtml(ic.artist)}${ic.year ? ` (${escapeHtml(ic.year)})` : ""}</p>` : ""}
+            ${ic.dimensions ? `<p style="margin:4px 0 0;font-size:12px;color:#4A353B;"><strong>Dimensions:</strong> ${escapeHtml(ic.dimensions)}</p>` : ""}
+            ${swatchesHtml}
+          </div>
+        `;
+      })()
+    : "";
+
   return `
     <div style="margin:0;padding:28px 16px;background:#F5F0E7;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#180A0F;">
       <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD5C6;border-radius:16px;overflow:hidden;">
@@ -428,6 +478,7 @@ function buildOwnerEmailHtml(
             }
           </table>
 
+          ${inquiryContextHtml}
           ${aiDossierHtml}
           ${galleryHtml}
           ${roomBriefHtml}
@@ -497,6 +548,26 @@ function buildPlainTextDossier(payload: ConsultationEmailPayload): string {
   ];
   if (payload.designUrl) {
     lines.push(`3D Room Share Link: ${payload.designUrl}`);
+  }
+  if (payload.inquiryContext) {
+    const ic = payload.inquiryContext;
+    lines.push(
+      "",
+      ic.kind === "lookbook" ? "INQUIRED LOOKBOOK STUDY" : "INQUIRED GALLERY ARTWORK",
+      "--------------------------------------------------",
+      `Title: ${ic.title}`,
+    );
+    if (ic.subtitle) lines.push(`Direction: ${ic.subtitle}`);
+    if (ic.badge) lines.push(`Reference: ${ic.badge}`);
+    if (ic.description) lines.push(`Rationale / Notes: ${ic.description}`);
+    if (ic.materials) lines.push(`Materials: ${ic.materials}`);
+    if (ic.lighting) lines.push(`Lighting: ${ic.lighting}`);
+    if (ic.artist) lines.push(`Artist: ${ic.artist}${ic.year ? ` (${ic.year})` : ""}`);
+    if (ic.dimensions) lines.push(`Dimensions: ${ic.dimensions}`);
+    if (ic.swatches && ic.swatches.length > 0) {
+      lines.push(`Palette: ${ic.swatches.map((s) => `${s.name} (${s.hex})`).join(", ")}`);
+    }
+    if (ic.imageSrc) lines.push(`Image Reference: ${ic.imageSrc}`);
   }
   if (payload.aiDossier?.text) {
     lines.push(
@@ -657,7 +728,8 @@ export async function sendConsultationEmail(
   );
   const plainDossier = buildPlainTextDossier(payload);
 
-  const subject = `Auréve Consultation Request — ${payload.name}${payload.roomBrief?.headline ? ` (${payload.roomBrief.headline})` : ""}`;
+  const subjectRef = payload.inquiryContext?.title ?? payload.roomBrief?.headline;
+  const subject = `Auréve Consultation Request — ${payload.name}${subjectRef ? ` (${subjectRef})` : ""}`;
   const clientAckHtml = `
     <div style="margin:0;padding:28px 16px;background:#F5F0E7;font-family:Georgia,serif;color:#180A0F;">
       <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DFD5C6;border-radius:14px;padding:28px;">

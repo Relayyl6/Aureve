@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { saveInquiryContext } from "@/lib/inquiry-context";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { setCustomArtUrl } from "@/lib/design-session";
@@ -162,6 +163,21 @@ export function ArtGalleryCatalogue() {
                 </button>
                 <Link
                   href={`/contact?artwork=${encodeURIComponent(`${piece.title} (${piece.dimensions})`)}#consultation-form`}
+                  onClick={() => {
+                    saveInquiryContext({
+                      kind: "gallery",
+                      title: piece.title,
+                      subtitle: `Gallery Exhibition · ${piece.artist}`,
+                      badge: `WALL ART · ${piece.year}`,
+                      imageSrc: piece.imageUrl,
+                      description: piece.notes,
+                      dimensions: piece.dimensions,
+                      artist: piece.artist,
+                      year: String(piece.year),
+                      sourceUrl: "/gallery",
+                      capturedAt: new Date().toISOString(),
+                    });
+                  }}
                   className="font-mono text-[10px] tracking-[0.15em] uppercase text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
                 >
                   Inquire ↗

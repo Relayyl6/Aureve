@@ -122,6 +122,22 @@ function buildFallbackArchitecturalDossier(
     );
   }
 
+  if (data.inquiryContext) {
+    const ic = data.inquiryContext;
+    const parts = [
+      `Inquired Reference (${ic.kind === "lookbook" ? "Lookbook Study" : "Gallery Artwork"}): ${ic.title}${ic.subtitle ? ` — ${ic.subtitle}` : ""}.`,
+    ];
+    if (ic.description) parts.push(ic.description);
+    if (ic.materials) parts.push(`Materials: ${ic.materials}`);
+    if (ic.lighting) parts.push(`Lighting: ${ic.lighting}`);
+    if (ic.dimensions) parts.push(`Dimensions: ${ic.dimensions}`);
+    if (ic.artist) parts.push(`Artist: ${ic.artist}${ic.year ? ` (${ic.year})` : ""}`);
+    if (ic.swatches && ic.swatches.length > 0) {
+      parts.push(`Palette: ${ic.swatches.map((s) => `${s.name} (${s.hex})`).join(", ")}`);
+    }
+    paragraphs.unshift(parts.join(" "));
+  }
+
   if (paragraphs.length === 0) return undefined;
   return {
     source: "deterministic",
@@ -133,7 +149,7 @@ async function synthesizeOwnerArchitecturalDossier(
   data: EnquiryInput,
 ): Promise<ConsultationEmailAiDossier | undefined> {
   const fallback = buildFallbackArchitecturalDossier(data);
-  if (!data.studioSpec && !data.roomBrief) return fallback;
+  if (!data.studioSpec && !data.roomBrief && !data.inquiryContext) return fallback;
 
   const modelChain = resolveAiModelChain();
   if (modelChain.length === 0) return fallback;
@@ -148,6 +164,7 @@ async function synthesizeOwnerArchitecturalDossier(
     },
     roomBrief: data.roomBrief ?? null,
     studioSpec: data.studioSpec ?? null,
+    inquiryContext: data.inquiryContext ?? null,
     hasCustomArtwork: Boolean(data.customArtwork),
   };
 
@@ -296,6 +313,7 @@ export async function POST(request: Request) {
     designUrl,
     roomBrief: parsed.data.roomBrief,
     studioSpec: parsed.data.studioSpec,
+    inquiryContext: parsed.data.inquiryContext,
     aiDossier,
     previewImages: parsed.data.previewImages,
     customArtwork: parsed.data.customArtwork,

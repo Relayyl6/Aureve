@@ -145,6 +145,42 @@ export const enquiryStudioSpecSchema = z
   })
   .strict();
 
+export const enquiryInquiryContextSchema = z
+  .object({
+    kind: z.enum(["lookbook", "gallery"]),
+    title: z.string().trim().min(1).max(140),
+    subtitle: z.string().trim().max(160).optional(),
+    badge: z.string().trim().max(80).optional(),
+    imageSrc: z
+      .string()
+      .trim()
+      .max(1000)
+      .refine((v) => /^(\/|https:\/\/)/i.test(v), {
+        message: "Inquiry image path must be a relative path or HTTPS URL.",
+      })
+      .optional(),
+    description: z.string().trim().max(600).optional(),
+    materials: z.string().trim().max(260).optional(),
+    lighting: z.string().trim().max(260).optional(),
+    dimensions: z.string().trim().max(100).optional(),
+    artist: z.string().trim().max(120).optional(),
+    year: z.string().trim().max(20).optional(),
+    themeId: z.string().trim().max(60).optional(),
+    swatches: z
+      .array(
+        z
+          .object({
+            hex: z.string().trim().max(16),
+            name: z.string().trim().max(60),
+          })
+          .strict(),
+      )
+      .max(6)
+      .optional(),
+    sourceUrl: z.string().trim().max(240).optional(),
+  })
+  .strict();
+
 export const enquirySchema = z
   .object({
     name: z.string().trim().min(2).max(100),
@@ -168,6 +204,7 @@ export const enquirySchema = z
     studioSpec: enquiryStudioSpecSchema.optional(),
     previewImages: z.array(enquiryPreviewImageSchema).max(6).optional(),
     customArtwork: enquiryCustomArtworkSchema.optional(),
+    inquiryContext: enquiryInquiryContextSchema.optional(),
     consent: z.literal(true),
     website: z.string().max(0).optional(),
     turnstileToken: z.string().min(1),

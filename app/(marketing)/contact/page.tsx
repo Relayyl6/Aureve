@@ -16,12 +16,23 @@ export const metadata: Metadata = buildPageMetadata({
 export default async function ContactPage({
   searchParams,
 }: {
-  searchParams: Promise<{ design?: string; from?: string }>;
+  searchParams: Promise<{
+    design?: string;
+    from?: string;
+    direction?: string;
+    artwork?: string;
+  }>;
 }) {
-  const { design, from } = await searchParams;
+  const { design, from, direction, artwork } = await searchParams;
   const validDesignId =
     design && /^[0-9A-HJKMNP-TV-Z]{20}$/.test(design) ? design : null;
   const fromStudio = from === "studio";
+  const directionParam = typeof direction === "string" && direction.trim().length > 0
+    ? direction.trim().slice(0, 180)
+    : null;
+  const artworkParam = typeof artwork === "string" && artwork.trim().length > 0
+    ? artwork.trim().slice(0, 180)
+    : null;
   const jsonLd = buildContactJsonLd();
 
   return (
@@ -52,6 +63,8 @@ export default async function ContactPage({
             design={validDesignId ? { id: validDesignId } : null}
             whatsappE164={siteConfig.whatsappE164}
             fromStudio={fromStudio}
+            initialDirection={directionParam}
+            initialArtwork={artworkParam}
           />
         </div>
       </section>

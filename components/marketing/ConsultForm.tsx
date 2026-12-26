@@ -50,6 +50,12 @@ import { ALL_HOUSE_TYPES } from "@/lib/scene/floorplan";
 import { SceneDocumentSchema, type SceneDocument } from "@/lib/scene/schema";
 import { SCENE_DOC_STORAGE_KEY } from "@/lib/scene/store";
 import { useCustomFloorPlanSketch } from "@/lib/floorplan-sketch";
+import {
+  clearInquiryContext,
+  readStoredInquiryContext,
+  subscribeInquiryContext,
+  type InquiryContext,
+} from "@/lib/inquiry-context";
 
 export type AttachedDesignSummary = {
   id: string;
@@ -60,6 +66,8 @@ type ConsultFormProps = {
   design?: AttachedDesignSummary | null;
   whatsappE164?: string | null;
   fromStudio?: boolean;
+  initialDirection?: string | null;
+  initialArtwork?: string | null;
 };
 
 type LightboxItem = {
@@ -418,6 +426,8 @@ export function ConsultForm({
   design = null,
   whatsappE164,
   fromStudio = false,
+  initialDirection = null,
+  initialArtwork = null,
 }: ConsultFormProps) {
   const activeDesign = useActiveDesignState();
   const snapshots = useFullRoomSnapshots();
@@ -426,6 +436,62 @@ export function ConsultForm({
   const selectedPreferences = useCustomerPreferences();
   const roomBrief = useBespokeRoomBrief();
   const floorPlanSketch = useCustomFloorPlanSketch();
+
+  const [storedInquiry, setStoredInquiry] = useState<InquiryContext | null>(null);
+  const [urlInquiryDismissed, setUrlInquiryDismissed] = useState(false);
+
+  useEffect(() => {
+    const syncInquiry = () => setStoredInquiry(readStoredInquiryContext());
+    syncInquiry();
+    return subscribeInquiryContext(syncInquiry);
+  }, []);
+
+  const urlFallbackInquiry = useMemo<InquiryContext | null>(() => {
+    if (urlInquiryDismissed) return null;
+    if (initialDirection) {
+      const paren = initialDirection.match(/^(.+?)\s*\((.+)\)$/);
+      return {
+        kind: "lookbook",
+        title: paren ? paren[1]!.trim() : initialDirection,
+        subtitle: paren ? paren[2]!.trim() : "Lookbook Study",
+        badge: "LOOKBOOK STUDY",
+        capturedAt: new Date().toISOString(),
+      };
+    }
+    if (initialArtwork) {
+      const paren = initialArtwork.match(/^(.+?)\s*\((.+)\)$/);
+      return {
+        kind: "gallery",
+        title: paren ? paren[1]!.trim() : initialArtwork,
+        dimensions: paren ? paren[2]!.trim() : undefined,
+        badge: "GALLERY ARTWORK",
+        capturedAt: new Date().toISOString(),
+      };
+    }
+    return null;
+  }, [initialArtwork, initialDirection, urlInquiryDismissed]);
+
+  // Prefer rich stored dossier when its title matches the URL (or when no URL param overrides it)
+  const inquiryContext = useMemo<InquiryContext | null>(() => {
+    if (storedInquiry) {
+      if (urlFallbackInquiry) {
+        const storedLower = storedInquiry.title.toLowerCase();
+        const urlLower = urlFallbackInquiry.title.toLowerCase();
+        if (storedLower.includes(urlLower) || urlLower.includes(storedLower)) {
+          return storedInquiry;
+        }
+        return urlFallbackInquiry;
+      }
+      return storedInquiry;
+    }
+    return urlFallbackInquiry;
+  }, [storedInquiry, urlFallbackInquiry]);
+
+  const handleClearInquiryContext = () => {
+    clearInquiryContext();
+    setStoredInquiry(null);
+    setUrlInquiryDismissed(true);
+  };
 
   const [liveSceneDoc, setLiveSceneDoc] = useState<SceneDocument | null>(null);
   const [liveBespokePicks, setLiveBespokePicks] = useState<ReturnType<typeof readStoredBespokePicks>>([]);
@@ -449,7 +515,9 @@ export function ConsultForm({
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
   const [draftOwnership, setDraftOwnership] = useState<string | null>(null);
   const [draftPropertyType, setDraftPropertyType] = useState<string | null>(null);
-  const [briefExpanded, setBriefExpanded] = useState(() => fromStudio);
+  const [briefExpanded, setBriefExpanded] = useState(() =>
+    Boolean(fromStudio || initialDirection || initialArtwork),
+  );
   const [dossierOpen, setDossierOpen] = useState(false);
   const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -658,7 +726,8 @@ export function ConsultForm({
   );
 
   const showBriefCard = Boolean(
-    design ||
+    inquiryContext ||
+      design ||
       activeDesign ||
       liveSceneDoc ||
       floorPlanSketch ||
@@ -668,7 +737,8 @@ export function ConsultForm({
   );
 
   const hasStudioSummaryData = Boolean(
-    activeDesign ||
+    inquiryContext ||
+      activeDesign ||
       liveSceneDoc ||
       floorPlanSketch ||
       displayedSnapshots.length > 0 ||
@@ -732,6 +802,17 @@ export function ConsultForm({
     }
 
     const briefLines: string[] = [];
+    if (inquiryContext) {
+      briefLines.push(
+        `Inquired ${inquiryContext.kind === "lookbook" ? "Lookbook Study" : "Gallery Artwork"}: ${inquiryContext.title}${
+          inquiryContext.subtitle ? ` (${inquiryContext.subtitle})` : ""
+        }`,
+      );
+      if (inquiryContext.materials) briefLines.push(`Materials: ${inquiryContext.materials}`);
+      if (inquiryContext.lighting) briefLines.push(`Lighting: ${inquiryContext.lighting}`);
+      if (inquiryContext.dimensions) briefLines.push(`Dimensions: ${inquiryContext.dimensions}`);
+      if (inquiryContext.artist) briefLines.push(`Artist: ${inquiryContext.artist}`);
+    }
     if (roomBrief && !staleRoomMismatch) {
       briefLines.push(
         `Brief (${roomBrief.source === "ai" ? "AI Room Brief" : "Studio Architectural Brief"}): ${roomBrief.narrative}`,
@@ -1042,6 +1123,30 @@ export function ConsultForm({
           /^https:\/\//i.test(customArtUrl))
           ? { label: "Client Uploaded Artwork", src: customArtUrl }
           : undefined,
+      inquiryContext: inquiryContext
+        ? {
+            kind: inquiryContext.kind,
+            title: inquiryContext.title.slice(0, 140),
+            subtitle: inquiryContext.subtitle?.slice(0, 160),
+            badge: inquiryContext.badge?.slice(0, 80),
+            imageSrc:
+              inquiryContext.imageSrc && /^(\/|https:\/\/)/i.test(inquiryContext.imageSrc)
+                ? inquiryContext.imageSrc.slice(0, 1000)
+                : undefined,
+            description: inquiryContext.description?.slice(0, 600),
+            materials: inquiryContext.materials?.slice(0, 260),
+            lighting: inquiryContext.lighting?.slice(0, 260),
+            dimensions: inquiryContext.dimensions?.slice(0, 100),
+            artist: inquiryContext.artist?.slice(0, 120),
+            year: inquiryContext.year?.slice(0, 20),
+            themeId: inquiryContext.themeId?.slice(0, 60),
+            swatches: inquiryContext.swatches?.slice(0, 6).map((s) => ({
+              hex: s.hex.slice(0, 16),
+              name: s.name.slice(0, 60),
+            })),
+            sourceUrl: inquiryContext.sourceUrl?.slice(0, 240),
+          }
+        : undefined,
       consent: formData.get("consent") === "on",
       website: String(formData.get("website") ?? ""),
       turnstileToken: "pending-turnstile-widget",
@@ -1109,6 +1214,11 @@ export function ConsultForm({
                     <span className="font-micro text-[10px] tracking-[0.2em] text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
                       YOUR STUDIO DESIGN BRIEF
                     </span>
+                    {inquiryContext ? (
+                      <span className="rounded-full border border-[#C89B54]/45 bg-[#FAF5EB] px-2.5 py-0.5 text-[10px] font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/40 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
+                        {inquiryContext.kind === "lookbook" ? "Study Inquiry" : "Artwork Inquiry"}
+                      </span>
+                    ) : null}
                     {displayedSnapshots.length > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD5C6] bg-[#FAF7F2] px-2.5 py-0.5 text-[10px] font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
                         <Camera size={10} aria-hidden="true" />
@@ -1124,7 +1234,11 @@ export function ConsultForm({
                     ) : null}
                   </div>
 
-                  {activeDesign && activeRoomPack && resolvedTheme ? (
+                  {inquiryContext && !(activeDesign && activeRoomPack && resolvedTheme) ? (
+                    <h2 className="font-display min-w-0 flex-1 line-clamp-2 text-base leading-snug text-[#180A0F] sm:truncate sm:text-xl [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                      {inquiryContext.title}
+                    </h2>
+                  ) : activeDesign && activeRoomPack && resolvedTheme ? (
                     <div className="flex items-center gap-2">
                       <span className="flex shrink-0 items-center" aria-hidden="true">
                         <span
@@ -1171,6 +1285,126 @@ export function ConsultForm({
               {/* Streamlined Editorial Brief Body — zero nested-box clutter, full dossier on demand */}
               {briefExpanded ? (
                 <div className="space-y-4 border-t border-[#EAE3D8] px-4 pt-4 pb-5 sm:px-6 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                  {/* 0. Attached Lookbook Study / Gallery Artwork Inquiry Context */}
+                  {inquiryContext ? (
+                    <div className="overflow-hidden rounded-xl border border-[#DFD5C6] bg-[#FAF7F1] [[data-appearance=burgundy]_&]:border-[#C89B54]/28 [[data-appearance=burgundy]_&]:bg-[#1A060C]">
+                      {inquiryContext.imageSrc ? (
+                        <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#180A0F]">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={inquiryContext.imageSrc}
+                            alt={inquiryContext.title}
+                            className="h-full w-full object-cover"
+                          />
+                          {inquiryContext.badge ? (
+                            <span className="absolute bottom-2 left-2.5 rounded-full bg-[#180A0F]/80 px-2.5 py-0.5 font-mono text-[9.5px] tracking-[0.14em] uppercase text-[#FAF9F6] backdrop-blur-sm">
+                              {inquiryContext.badge}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div className="space-y-2.5 p-3.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+                              {inquiryContext.kind === "lookbook"
+                                ? "Inquired Lookbook Study"
+                                : "Inquired Gallery Artwork"}
+                            </p>
+                            <h3 className="font-display mt-0.5 text-lg leading-snug text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                              {inquiryContext.title}
+                            </h3>
+                            {inquiryContext.subtitle ? (
+                              <p className="text-[11.5px] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/68">
+                                {inquiryContext.subtitle}
+                              </p>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleClearInquiryContext}
+                            className="shrink-0 cursor-pointer font-mono text-[9.5px] tracking-[0.14em] uppercase text-[#6E5C62] underline underline-offset-2 hover:text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/58 [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
+                          >
+                            Remove
+                          </button>
+                        </div>
+
+                        {inquiryContext.description ? (
+                          <p className="text-[12px] leading-relaxed text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/82">
+                            {inquiryContext.description}
+                          </p>
+                        ) : null}
+
+                        {inquiryContext.swatches && inquiryContext.swatches.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {inquiryContext.swatches.map((sw) => (
+                              <span
+                                key={sw.name}
+                                className="inline-flex items-center gap-1.5 text-[10.5px] text-[#4A353B] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75"
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="h-3 w-3 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/25"
+                                  style={{ backgroundColor: sw.hex }}
+                                />
+                                <span>{sw.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {inquiryContext.materials ||
+                        inquiryContext.lighting ||
+                        inquiryContext.dimensions ||
+                        inquiryContext.artist ? (
+                          <dl className="space-y-1 border-t border-[#EAE2D6] pt-2.5 text-[11px] [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                            {inquiryContext.materials ? (
+                              <div>
+                                <dt className="inline font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                  Materials:{" "}
+                                </dt>
+                                <dd className="inline text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
+                                  {inquiryContext.materials}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {inquiryContext.lighting ? (
+                              <div>
+                                <dt className="inline font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                  Lighting:{" "}
+                                </dt>
+                                <dd className="inline text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
+                                  {inquiryContext.lighting}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {inquiryContext.artist ? (
+                              <div>
+                                <dt className="inline font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                  Artist:{" "}
+                                </dt>
+                                <dd className="inline text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
+                                  {inquiryContext.artist}
+                                  {inquiryContext.year ? ` (${inquiryContext.year})` : ""}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {inquiryContext.dimensions ? (
+                              <div>
+                                <dt className="inline font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                  Dimensions:{" "}
+                                </dt>
+                                <dd className="inline text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
+                                  {inquiryContext.dimensions}
+                                </dd>
+                              </div>
+                            ) : null}
+                          </dl>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
                   {/* 1. Primary Hero Capture + Compact Angle Strip */}
                   {displayedSnapshots[0] ? (
                     <div className="space-y-2">

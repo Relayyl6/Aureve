@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { X } from "lucide-react";
 import type { LookbookPhotoItem } from "@/lib/lookbook/server-catalog";
 import { getDesignerEyeNotes } from "@/lib/lookbook/study-notes";
+import { saveInquiryContext } from "@/lib/inquiry-context";
 
 type LookbookStudyModalProps = {
   item: LookbookPhotoItem | null;
@@ -139,7 +140,23 @@ export function LookbookStudyModal({ item, onClose }: LookbookStudyModalProps) {
             </Link>
             <Link
               href={dossier.inquiryHref}
-              onClick={onClose}
+              onClick={() => {
+                saveInquiryContext({
+                  kind: "lookbook",
+                  title: item.label,
+                  subtitle: dossier.direction,
+                  badge: `STUDY ${item.index} · ${dossier.directionTag}`,
+                  imageSrc: item.imageSrc,
+                  description: dossier.spatialRationale,
+                  materials: dossier.materialsCallout,
+                  lighting: dossier.lightingStrategy,
+                  themeId: dossier.studioHref.match(/theme=([a-z0-9-]+)/i)?.[1] ?? undefined,
+                  swatches: dossier.swatches.map((s) => ({ hex: s.hex, name: s.name })),
+                  sourceUrl: dossier.studioHref,
+                  capturedAt: new Date().toISOString(),
+                });
+                onClose();
+              }}
               className="inline-flex min-h-[42px] items-center justify-center whitespace-nowrap px-3 py-2 font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--text-accent)] hover:decoration-[var(--text-accent)]"
             >
               Inquire
