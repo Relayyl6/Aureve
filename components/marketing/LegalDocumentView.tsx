@@ -60,10 +60,10 @@ function renderRuledDisplayTitle(title: string): ReactNode {
           <>
             {word.slice(0, ruledCharIdx)}
             <span className="relative inline-block">
-              {word[ruledCharIdx]}
+              <span className="inline-block origin-top scale-y-[0.83]">{word[ruledCharIdx]}</span>
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-[0.02em] -bottom-[0.05em] h-[0.046em] bg-[#8A6A3A] [[data-appearance=burgundy]_&]:bg-[#E3C27A]"
+                className="pointer-events-none absolute inset-x-[0.03em] bottom-[0.11em] h-[0.042em] bg-[#8A6A3A] [[data-appearance=burgundy]_&]:bg-[#E3C27A]"
               />
             </span>
             {word.slice(ruledCharIdx + 1)}
