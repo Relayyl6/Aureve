@@ -180,6 +180,7 @@ const TROPHY_CUP_GEO = createTrophyCupLatheGeometry();
 const ARC_LAMP_TUBE_GEO = createArcLampTubeGeometry();
 const PEBBLE_MIRROR_GEO = createPebbleMirrorShape();
 const ARCH_MIRROR_GEO = createArchFrameGeometry(0.74, 1.86, 0.036);
+const ARCH_MIRROR_GLASS_GEO = createArchFrameGeometry(0.68, 1.81, 0.008);
 
 const curvedShellGeoCache = new Map<string, THREE.ExtrudeGeometry>();
 function getCurvedShellGeometry(
@@ -3550,10 +3551,10 @@ function CatalogObjectSilhouette({
           <mesh castShadow geometry={ARCH_MIRROR_GEO}>
             <meshStandardMaterial color={frameMat.color} roughness={frameMat.roughness} metalness={frameMat.metalness} emissive={emissive} emissiveIntensity={emissiveIntensity} />
           </mesh>
-          <mesh position={[0, h * 0.48, 0.021]}>
-            <planeGeometry args={[w - 0.08, h - 0.22]} />
+          {/* True arched silvered mirror glass sitting cleanly proud of the brass bezel face (z > 0.026) */}
+          <mesh position={[0, 0.028, 0.026]} geometry={ARCH_MIRROR_GLASS_GEO}>
             <meshPhysicalMaterial
-              color="#EEF2F5"
+              color="#E7EEF2"
               roughness={0.03}
               metalness={0.96}
               clearcoat={1}
@@ -3567,6 +3568,16 @@ function CatalogObjectSilhouette({
     if (style === "mirror_organic_pebble") {
       return (
         <group>
+          {/* Slim sculpted backing frame in the chosen rim finish */}
+          <mesh castShadow position={[0, 0, -0.007]} scale={[1.045, 1.035, 0.78]} geometry={PEBBLE_MIRROR_GEO}>
+            <meshStandardMaterial
+              color={frameMat.color}
+              roughness={frameMat.roughness}
+              metalness={frameMat.metalness}
+              emissive={emissive}
+              emissiveIntensity={emissiveIntensity}
+            />
+          </mesh>
           <mesh castShadow geometry={PEBBLE_MIRROR_GEO}>
             <meshPhysicalMaterial
               color="#EEF2F5"

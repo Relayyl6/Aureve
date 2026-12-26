@@ -1,5 +1,9 @@
 import { createStore, useStore, type StoreApi } from "zustand";
-import { saveActiveDesignState } from "@/lib/design-session";
+import {
+  saveActiveDesignState,
+  saveBespokeRoomBrief,
+  saveFullRoomSnapshots,
+} from "@/lib/design-session";
 import { computeBespokePicks, saveActiveBespokePicks } from "@/lib/scene/diff";
 import { LIVING_01_LIGHTING_PRESETS, type LightGroupId } from "@/lib/configurator/lighting";
 import {
@@ -589,7 +593,11 @@ export function createSceneStore(options?: {
         lastNotice: `Loaded ${tmpl.label}`,
         lastNoticeKind: "info",
       }));
-      if (shouldPersist) safePersistDoc(nextDoc, true);
+      if (shouldPersist) {
+        safePersistDoc(nextDoc, true);
+        saveBespokeRoomBrief(null);
+        void saveFullRoomSnapshots([]);
+      }
     },
 
     selectRoomInPlan: (planRoomId) => {
@@ -687,7 +695,11 @@ export function createSceneStore(options?: {
         lastNotice: `Entered ${targetPlanRoom.label}`,
         lastNoticeKind: "info",
       }));
-      if (shouldPersist) safePersistDoc(nextDoc, true);
+      if (shouldPersist) {
+        safePersistDoc(nextDoc, true);
+        saveBespokeRoomBrief(null);
+        void saveFullRoomSnapshots([]);
+      }
     },
 
     applyTemplate: (templateId) => {

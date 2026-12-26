@@ -563,6 +563,7 @@ function MultiAngleSnapshotBridge({
         viewpointId: pose.viewpointId,
         label: pose.label,
         category: pose.category,
+        roomId: roomPackRef.current.id,
         dataUrl: drawCoverSnapshot(sourceCanvas, offscreen, ctx),
         capturedAt,
       };
@@ -716,6 +717,7 @@ function MultiAngleSnapshotBridge({
         viewpointId: `custom-${Date.now().toString(36)}-${nextNum}`,
         label: `Custom Angle #${nextNum}`,
         category: "custom",
+        roomId: roomPackRef.current.id,
         dataUrl,
         capturedAt: new Date().toISOString(),
       };

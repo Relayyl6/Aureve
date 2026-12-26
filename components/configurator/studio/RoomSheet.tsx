@@ -17,6 +17,8 @@ import {
 import type { RoomPack } from "@/lib/configurator/schema";
 import type { DeviceTier } from "@/lib/configurator/tier";
 import {
+  saveBespokeRoomBrief,
+  saveFullRoomSnapshots,
   useCaptureProgress,
   useFullRoomSnapshots,
   type RoomSnapshot,
@@ -452,9 +454,23 @@ export function RoomSheet({
           >
             <div className="flex items-center justify-between gap-2">
               <p className={`font-micro text-[10px] ${glass.muted}`}>Camera viewpoints</p>
-              <span className={`text-[11px] tabular-nums ${glass.muted}`}>
-                {snapshots.length} captured view{snapshots.length === 1 ? "" : "s"}
-              </span>
+              <div className="flex items-center gap-2.5">
+                <span className={`text-[11px] tabular-nums ${glass.muted}`}>
+                  {snapshots.length} captured view{snapshots.length === 1 ? "" : "s"}
+                </span>
+                {snapshots.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveBespokeRoomBrief(null);
+                      void saveFullRoomSnapshots([]);
+                    }}
+                    className={`cursor-pointer text-[10.5px] font-medium underline underline-offset-2 transition-opacity hover:opacity-100 ${glass.muted} opacity-75`}
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             <div className="no-scrollbar flex flex-wrap gap-1.5" role="group" aria-label="Quick viewpoints">

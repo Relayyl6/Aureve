@@ -22,6 +22,7 @@ export type RoomSnapshot = {
   viewpointId: string;
   label: string;
   category?: "key" | "orbit" | "overview" | "detail" | "custom";
+  roomId?: string;
   dataUrl: string;
   capturedAt: string;
 };

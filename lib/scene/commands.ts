@@ -285,6 +285,36 @@ function clampChildXZ(
   ];
 }
 
+function resolveAnchorTransitionY(
+  prevAnchor: string,
+  nextAnchor: string,
+  currentY: number,
+  nextDimsH: number,
+  roomHeightM: number,
+  category: string,
+): number {
+  if (nextAnchor === "floor") {
+    return category === "rug" ? 0.01 : 0;
+  }
+  if (nextAnchor === "ceiling") {
+    return roomHeightM;
+  }
+  if (nextAnchor === "wall") {
+    const minWallY = Math.max(1.15, Math.min(1.55, roomHeightM * 0.52));
+    if (prevAnchor !== "wall" || currentY < 0.7) {
+      return Math.round(Math.min(roomHeightM - nextDimsH * 0.5 - 0.15, Math.max(1.38, minWallY)) * 1000) / 1000;
+    }
+    return currentY;
+  }
+  if (nextAnchor === "window") {
+    if (prevAnchor !== "window" || currentY < 0.7) {
+      return Math.round(roomHeightM * 0.5 * 1000) / 1000;
+    }
+    return currentY;
+  }
+  return currentY;
+}
+
 /**
  * Executes a single validated SceneCommand against a SceneDocument immutably.
  */
@@ -548,6 +578,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
       }
 
       const supportedBeforeReplace = findSupportedChildIds(next, existing, true);
+      const prevAnchor = existing.anchor;
       const prevReplacePos: [number, number, number] = [...existing.transform.position];
       const prevReplaceTopY = existing.transform.position[1] + existing.dimsM.h * existing.transform.scale[1];
 
@@ -576,9 +607,21 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           sourcePrompt: cmd.parametricSpec.sourcePrompt,
           sizeAssumption: cmd.parametricSpec.sizeAssumption,
         };
+        const adjustedParamPos: [number, number, number] = [
+          existing.transform.position[0],
+          resolveAnchorTransitionY(
+            prevAnchor,
+            existing.anchor,
+            existing.transform.position[1],
+            existing.dimsM.h,
+            next.room.dimsM.heightM,
+            existing.category,
+          ),
+          existing.transform.position[2],
+        ];
         existing.transform.position = snapPositionToRoomBounds(
           existing,
-          existing.transform.position,
+          adjustedParamPos,
           next.room.dimsM,
           false,
         );
@@ -637,10 +680,22 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
       existing.visible = true;
       existing.parametricSpec = undefined;
       existing.reversibility = resolvedCat.reversibility;
-      // Keep position & facing, gently reflow inside bounds for new dimensions
+      // Keep XZ position & facing, restore proper mount elevation when switching anchor (e.g. floor ↔ wall)
+      const adjustedCatPos: [number, number, number] = [
+        existing.transform.position[0],
+        resolveAnchorTransitionY(
+          prevAnchor,
+          existing.anchor,
+          existing.transform.position[1],
+          existing.dimsM.h * existing.transform.scale[1],
+          next.room.dimsM.heightM,
+          existing.category,
+        ),
+        existing.transform.position[2],
+      ];
       existing.transform.position = snapPositionToRoomBounds(
         existing,
-        existing.transform.position,
+        adjustedCatPos,
         next.room.dimsM,
         false,
       );

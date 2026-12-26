@@ -20,6 +20,8 @@ import { siteConfig } from "@/lib/site-config";
 import type { DesignState } from "@/lib/configurator/schema";
 import {
   CUSTOMER_PREFERENCE_OPTIONS,
+  saveBespokeRoomBrief,
+  saveFullRoomSnapshots,
   countDesignItems,
   toggleCustomerPreference,
   useActiveDesignState,
@@ -74,7 +76,6 @@ type HighlightRow = {
   swatchHex?: string;
 };
 
-const DEFAULT_VISIBLE_SNAPSHOTS = 8;
 
 // Module-level curated lookup maps derived from room-registry for human-readable brief summaries
 const ITEM_LABEL_BY_ID = new Map<string, string>();
@@ -426,10 +427,6 @@ export function ConsultForm({
     () => (activeDesign ? buildDesignHighlights(activeDesign) : []),
     [activeDesign],
   );
-  const snapshotCategorySummary = useMemo(
-    () => buildSnapshotCategorySummary(snapshots),
-    [snapshots],
-  );
 
   // Live room dimensions always reflect the client's latest Floor Plan edits or drawn sketch
   const liveDimsDisplay = useMemo(() => {
@@ -515,7 +512,7 @@ export function ConsultForm({
     resolvedTheme?.name,
   ]);
 
-  const messageValue = draftMessage ?? autoPopulatedMessage;
+  const messageValue = draftMessage ?? briefNotes;
   const ownershipValue =
     draftOwnership ??
     (liveSceneDoc
@@ -529,12 +526,40 @@ export function ConsultForm({
         : "");
   const propertyTypeValue = draftPropertyType ?? inferredPropertyType;
 
+  // Compute live narrative straight from the active 3D SceneDocument whenever the cached brief is stale
+  const currentRoomName = liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "";
+  const staleRoomMismatch = Boolean(
+    roomBrief &&
+      currentRoomName &&
+      !roomBrief.narrative.toLowerCase().includes(currentRoomName.toLowerCase()),
+  );
+
+  const activeBriefNarrative = useMemo(() => {
+    if (roomBrief && !staleRoomMismatch) return roomBrief.narrative;
+    return autoPopulatedMessage || roomBrief?.narrative || null;
+  }, [autoPopulatedMessage, roomBrief, staleRoomMismatch]);
+
+  const displayedSnapshots = useMemo(() => {
+    const activePackId = liveSceneDoc?.room.packId ?? activeDesign?.roomId;
+    if (!activePackId) return snapshots;
+    return snapshots.filter((s) => {
+      if (s.roomId) return s.roomId === activePackId;
+      // Legacy untagged snapshots should be hidden when the cached brief belongs to another room.
+      return !staleRoomMismatch;
+    });
+  }, [activeDesign?.roomId, liveSceneDoc?.room.packId, snapshots, staleRoomMismatch]);
+
+  const snapshotCategorySummary = useMemo(
+    () => buildSnapshotCategorySummary(displayedSnapshots),
+    [displayedSnapshots],
+  );
+
   const showBriefCard = Boolean(
     design ||
       activeDesign ||
       liveSceneDoc ||
       floorPlanSketch ||
-      snapshots.length > 0 ||
+      displayedSnapshots.length > 0 ||
       customArtUrl ||
       roomBrief,
   );
@@ -543,7 +568,7 @@ export function ConsultForm({
     activeDesign ||
       liveSceneDoc ||
       floorPlanSketch ||
-      snapshots.length > 0 ||
+      displayedSnapshots.length > 0 ||
       customArtUrl ||
       roomBrief ||
       selectedPreferences.length > 0 ||
@@ -552,7 +577,7 @@ export function ConsultForm({
 
   // Combine ALL captured 3D room angles + custom drawn layout blueprint + uploaded artwork into lightbox
   const lightboxItems = useMemo<LightboxItem[]>(() => {
-    const list: LightboxItem[] = snapshots.map((snap) => ({
+    const list: LightboxItem[] = displayedSnapshots.map((snap) => ({
       id: `snap-${snap.viewpointId}`,
       label: snap.label,
       caption: `${liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "3D Studio Room"} · ${snap.label}`,
@@ -575,11 +600,7 @@ export function ConsultForm({
       });
     }
     return list;
-  }, [activeRoomPack?.name, customArtUrl, floorPlanSketch, liveSceneDoc?.room.name, snapshots]);
-
-  const visibleSnapshots = showAllSnapshots
-    ? snapshots
-    : snapshots.slice(0, DEFAULT_VISIBLE_SNAPSHOTS);
+  }, [activeRoomPack?.name, customArtUrl, displayedSnapshots, floorPlanSketch, liveSceneDoc?.room.name]);
 
   // Keyboard navigation for the snapshot lightbox
   useEffect(() => {
@@ -608,7 +629,7 @@ export function ConsultForm({
     }
 
     const briefLines: string[] = [];
-    if (roomBrief) {
+    if (roomBrief && !staleRoomMismatch) {
       briefLines.push(
         `Brief (${roomBrief.source === "ai" ? "AI Room Brief" : "Studio Architectural Brief"}): ${roomBrief.narrative}`,
       );
@@ -618,6 +639,8 @@ export function ConsultForm({
       if (roomBrief.teamHighlights.length > 0) {
         briefLines.push(`Team notes: ${roomBrief.teamHighlights.join(" · ")}`);
       }
+    } else if (activeBriefNarrative) {
+      briefLines.push(`Studio Architectural Brief: ${activeBriefNarrative}`);
     }
     if (activeDesign && activeRoomPack && resolvedTheme) {
       briefLines.push(
@@ -629,9 +652,9 @@ export function ConsultForm({
     if (selectedPreferences.length > 0) {
       briefLines.push(`Preferences: ${selectedPreferences.join(", ")}`);
     }
-    if (snapshots.length > 0) {
+    if (displayedSnapshots.length > 0) {
       briefLines.push(
-        `Attached views: ${snapshots.length} ${snapshots.length === 1 ? "room view" : "room views"}${
+        `Attached views: ${displayedSnapshots.length} ${displayedSnapshots.length === 1 ? "room view" : "room views"}${
           snapshotCategorySummary ? ` (${snapshotCategorySummary})` : ""
         }`,
       );
@@ -779,11 +802,11 @@ export function ConsultForm({
         })()
       : undefined;
     const captureBreakdown =
-      snapshots.length > 0
+      displayedSnapshots.length > 0
         ? {
-            totalViews: snapshots.length,
-            categories: snapshotCategorySummary || `${snapshots.length} studio views`,
-            viewLabels: snapshots.slice(0, 60).map((s) => s.label),
+            totalViews: displayedSnapshots.length,
+            categories: snapshotCategorySummary || `${displayedSnapshots.length} studio views`,
+            viewLabels: displayedSnapshots.slice(0, 60).map((s) => s.label),
           }
         : undefined;
 
@@ -796,17 +819,30 @@ export function ConsultForm({
       city: String(formData.get("city") ?? "") || undefined,
       message: composedMessage,
       designId: design?.id,
-      roomBrief: roomBrief
-        ? {
-            headline: roomBrief.headline,
-            narrative: roomBrief.narrative,
-            teamHighlights: roomBrief.teamHighlights.slice(0, 8),
-            source: roomBrief.source,
-            dimsLabel: roomBrief.dimsLabel,
-            snapshotCount: snapshots.length || roomBrief.snapshotCount,
-            captureKind: roomBrief.captureKind,
-          }
-        : undefined,
+      roomBrief:
+        roomBrief && !staleRoomMismatch
+          ? {
+              headline: roomBrief.headline,
+              narrative: roomBrief.narrative,
+              teamHighlights: roomBrief.teamHighlights.slice(0, 8),
+              source: roomBrief.source,
+              dimsLabel: liveDimsLabel ?? roomBrief.dimsLabel,
+              snapshotCount: displayedSnapshots.length || roomBrief.snapshotCount,
+              captureKind: roomBrief.captureKind,
+            }
+          : activeBriefNarrative
+            ? {
+                headline: `${liveDoc?.room.name ?? activeRoomPack?.name ?? "3D Studio Room"}${resolvedTheme ? ` · ${resolvedTheme.name}` : ""}`,
+                narrative: activeBriefNarrative,
+                teamHighlights: liveBespokePicks
+                  .slice(0, 8)
+                  .map((p) => `${p.title}: ${p.materialSummary}`),
+                source: "template" as const,
+                dimsLabel: liveDimsLabel,
+                snapshotCount: displayedSnapshots.length,
+                captureKind: "snapshot" as const,
+              }
+            : undefined,
       studioSpec:
         activeDesign ||
         liveDoc ||
@@ -842,7 +878,8 @@ export function ConsultForm({
             }
           : undefined,
       previewImages: (() => {
-        const list = snapshots.length > 0 ? selectDiverseEmailPreviews(snapshots) : [];
+        const list =
+          displayedSnapshots.length > 0 ? selectDiverseEmailPreviews(displayedSnapshots) : [];
         if (floorPlanSketch?.imageDataUrl) {
           const sketchEntry = {
             label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`,
@@ -892,7 +929,8 @@ export function ConsultForm({
           {showBriefCard ? (
             <section
               aria-label="Your Studio Design Brief"
-              className={`glass-surface no-scrollbar w-full max-w-full rounded-2xl border border-[#DFD7CB] backdrop-blur-xl transition-shadow lg:max-h-[calc(100dvh-108px)] lg:overflow-y-auto [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#260A14]/88 ${
+              data-lenis-prevent
+              className={`glass-surface overscroll-contain w-full max-w-full rounded-2xl border border-[#DFD7CB] backdrop-blur-xl transition-shadow lg:max-h-[calc(100dvh-108px)] lg:overflow-y-auto [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#260A14]/88 ${
                 !briefExpanded
                   ? "overflow-hidden bg-white/94 shadow-[0_14px_34px_-14px_rgba(24,10,15,0.16)] [[data-appearance=burgundy]_&]:shadow-[0_16px_38px_-14px_rgba(0,0,0,0.62)]"
                   : "bg-white/85 shadow-[0_8px_30px_-14px_rgba(24,10,15,0.08)] [[data-appearance=burgundy]_&]:shadow-[0_14px_36px_-14px_rgba(0,0,0,0.5)]"
@@ -910,11 +948,12 @@ export function ConsultForm({
                     <span className="font-micro text-[10px] tracking-[0.2em] text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
                       YOUR STUDIO DESIGN BRIEF
                     </span>
-                    {snapshots.length > 0 ? (
+                    {displayedSnapshots.length > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-full border border-[#DFD5C6] bg-[#FAF7F2] px-2.5 py-0.5 text-[10px] font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
                         <Camera size={10} aria-hidden="true" />
                         <span>
-                          {snapshots.length} {snapshots.length === 1 ? "view" : "views"}
+                          {displayedSnapshots.length}{" "}
+                          {displayedSnapshots.length === 1 ? "view" : "views"}
                         </span>
                       </span>
                     ) : fromStudio ? (
@@ -972,7 +1011,7 @@ export function ConsultForm({
               {briefExpanded ? (
                 <div className="space-y-4 border-t border-[#EAE3D8] px-4 pt-4 pb-5 sm:px-6 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
                   {/* 1. Primary Hero Capture + Compact Angle Strip */}
-                  {snapshots[0] ? (
+                  {displayedSnapshots[0] ? (
                     <div className="space-y-2">
                       <button
                         type="button"
@@ -981,53 +1020,70 @@ export function ConsultForm({
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={snapshots[0].dataUrl}
-                          alt={`Bespoke room capture — ${snapshots[0].label}`}
+                          src={displayedSnapshots[0].dataUrl}
+                          alt={`Bespoke room capture — ${displayedSnapshots[0].label}`}
                           className="aspect-[16/9] w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
                         />
                         <span className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/35 to-transparent px-3 py-2 font-mono text-[10px] tracking-[0.12em] uppercase text-[#FAF9F6]">
                           <span className="truncate">
-                            {snapshots[0].label}
-                            {snapshots.length > 1 ? ` · ${snapshots.length} views` : ""}
+                            {displayedSnapshots[0].label}
+                            {displayedSnapshots.length > 1
+                              ? ` · ${displayedSnapshots.length} views`
+                              : ""}
                           </span>
                           <Expand size={12} aria-hidden="true" className="shrink-0 opacity-85" />
                         </span>
                       </button>
 
-                      {snapshots.length > 1 ? (
+                      {displayedSnapshots.length > 1 ? (
                         <div className="grid grid-cols-4 gap-1.5">
-                          {(showAllSnapshots ? snapshots.slice(1) : snapshots.slice(1, 5)).map(
-                            (snap, idx) => (
-                              <button
-                                key={`${snap.viewpointId}-${idx + 1}`}
-                                type="button"
-                                onClick={() => setLightboxIndex(idx + 1)}
-                                aria-label={`Inspect ${snap.label} (${idx + 2} of ${snapshots.length})`}
-                                className="group relative aspect-[16/10] cursor-pointer overflow-hidden rounded-md border border-[#E2D9CC] bg-[#180A0F] [[data-appearance=burgundy]_&]:border-[#C89B54]/22"
-                              >
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={snap.dataUrl}
-                                  alt={`${activeRoomPack?.name ?? "Studio room"} — ${snap.label}`}
-                                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                                />
-                              </button>
-                            ),
-                          )}
+                          {(showAllSnapshots
+                            ? displayedSnapshots.slice(1)
+                            : displayedSnapshots.slice(1, 5)
+                          ).map((snap, idx) => (
+                            <button
+                              key={`${snap.viewpointId}-${idx + 1}`}
+                              type="button"
+                              onClick={() => setLightboxIndex(idx + 1)}
+                              aria-label={`Inspect ${snap.label} (${idx + 2} of ${displayedSnapshots.length})`}
+                              className="group relative aspect-[16/10] cursor-pointer overflow-hidden rounded-md border border-[#E2D9CC] bg-[#180A0F] [[data-appearance=burgundy]_&]:border-[#C89B54]/22"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={snap.dataUrl}
+                                alt={`${activeRoomPack?.name ?? "Studio room"} — ${snap.label}`}
+                                className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                              />
+                            </button>
+                          ))}
                         </div>
                       ) : null}
 
-                      {snapshots.length > 5 ? (
+                      <div className="flex items-center justify-between gap-2">
+                        {displayedSnapshots.length > 5 ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllSnapshots((prev) => !prev)}
+                            className="cursor-pointer font-mono text-[10px] tracking-[0.14em] uppercase text-[#7A5E35] hover:underline [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                          >
+                            {showAllSnapshots
+                              ? "Show fewer angles"
+                              : `+ View all ${displayedSnapshots.length} captured angles`}
+                          </button>
+                        ) : (
+                          <span />
+                        )}
                         <button
                           type="button"
-                          onClick={() => setShowAllSnapshots((prev) => !prev)}
-                          className="cursor-pointer font-mono text-[10px] tracking-[0.14em] uppercase text-[#7A5E35] hover:underline [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                          onClick={() => {
+                            saveBespokeRoomBrief(null);
+                            void saveFullRoomSnapshots([]);
+                          }}
+                          className="cursor-pointer font-mono text-[9.5px] tracking-[0.14em] uppercase text-[#6E5C62] transition-colors hover:text-[#4A0E1E] hover:underline [[data-appearance=burgundy]_&]:text-[#FAF9F6]/55 [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
                         >
-                          {showAllSnapshots
-                            ? "Show fewer angles"
-                            : `+ View all ${snapshots.length} captured angles`}
+                          Clear views
                         </button>
-                      ) : null}
+                      </div>
                     </div>
                   ) : null}
 
@@ -1086,7 +1142,7 @@ export function ConsultForm({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setLightboxIndex(snapshots.length)}
+                        onClick={() => setLightboxIndex(displayedSnapshots.length)}
                         className="shrink-0 cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
                       >
                         Inspect
@@ -1094,18 +1150,19 @@ export function ConsultForm({
                     </div>
                   ) : null}
 
-                  {/* 3. Concise Narrative Preview + Progressive Disclosure Dossier */}
-                  {roomBrief ? (
+                  {/* 3. Live Configuration Narrative + Full Expandable Dossier (all live details stay cleanly in this dropdown!) */}
+                  {activeBriefNarrative ? (
                     <p
-                      className={`text-[13px] leading-[1.62] text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/88 ${
-                        dossierOpen ? "" : "line-clamp-3"
+                      className={`text-[12.5px] leading-[1.62] whitespace-pre-line text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/88 ${
+                        dossierOpen ? "" : "line-clamp-4"
                       }`}
                     >
-                      {roomBrief.narrative}
+                      {activeBriefNarrative}
                     </p>
                   ) : null}
 
-                  {(roomBrief && roomBrief.teamHighlights.length > 0) ||
+                  {(liveBespokePicks.length > 0) ||
+                  (roomBrief && !staleRoomMismatch && roomBrief.teamHighlights.length > 0) ||
                   highlights.length > 0 ||
                   selectedPreferences.length > 0 ||
                   customArtUrl ? (
@@ -1119,14 +1176,39 @@ export function ConsultForm({
                         <span>
                           {dossierOpen
                             ? "Hide full architectural dossier"
-                            : "View full dossier (finishes, highlights & artwork)"}
+                            : "View full dossier (finishes, changes & artwork)"}
                         </span>
                         <span>{dossierOpen ? "−" : "+"}</span>
                       </button>
 
                       {dossierOpen ? (
                         <div className="mt-3 space-y-4 border-t border-[#EAE3D8] pt-3.5 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
-                          {roomBrief && roomBrief.teamHighlights.length > 0 ? (
+                          {liveBespokePicks.length > 0 ? (
+                            <div className="space-y-1.5">
+                              <p className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+                                Customisations Made ({liveBespokePicks.length})
+                              </p>
+                              <ul className="space-y-1.5 text-[11.5px] leading-snug text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/78">
+                                {liveBespokePicks.map((pick) => (
+                                  <li key={pick.id} className="flex items-start gap-2">
+                                    <span
+                                      aria-hidden="true"
+                                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#C89B54]"
+                                      style={pick.swatchHex ? { backgroundColor: pick.swatchHex } : undefined}
+                                    />
+                                    <span>
+                                      <strong className="font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                        {pick.title}
+                                      </strong>{" "}
+                                      · {pick.materialSummary}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
+
+                          {roomBrief && !staleRoomMismatch && roomBrief.teamHighlights.length > 0 ? (
                             <ul className="space-y-1.5 text-[11.5px] leading-snug text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
                               {roomBrief.teamHighlights.slice(0, 6).map((line, i) => (
                                 <li key={i} className="flex items-start gap-2">
@@ -1163,7 +1245,8 @@ export function ConsultForm({
                                 type="button"
                                 onClick={() =>
                                   setLightboxIndex(
-                                    snapshots.length + (floorPlanSketch?.imageDataUrl ? 1 : 0),
+                                    displayedSnapshots.length +
+                                      (floorPlanSketch?.imageDataUrl ? 1 : 0),
                                   )
                                 }
                                 className="shrink-0 cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
