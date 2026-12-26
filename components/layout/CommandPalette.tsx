@@ -62,10 +62,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   useLayoutEffect(() => {
     if (!open || typeof document === "undefined") return;
+    let rafId = 0;
     const syncRect = () => {
       const btn = document.querySelector<HTMLElement>('[data-search-trigger="true"]');
       if (!btn) return;
       const r = btn.getBoundingClientRect();
+      if (r.top < 0) {
+        rafId = window.requestAnimationFrame(syncRect);
+        return;
+      }
       setAnchorRect({
         left: r.left,
         right: r.right,
@@ -77,7 +82,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     };
     syncRect();
     window.addEventListener("resize", syncRect);
-    return () => window.removeEventListener("resize", syncRect);
+    window.addEventListener("scroll", syncRect, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", syncRect);
+      window.removeEventListener("scroll", syncRect);
+    };
   }, [open]);
 
   const activeRoomId = useMemo<RoomId>(
@@ -319,7 +329,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         className="pointer-events-none fixed inset-0 z-10 will-change-transform"
       >
         {/* Seamless vector-filleted bridge collar descending smoothly from behind the Search pill */}
-        {anchorRect ? (
+        {anchorRect && anchorRect.top >= 0 ? (
           <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-10">
             {/* Straight upper bridge with left/right 1px borders ending cleanly at fillet tangent y = collarTop */}
             <div

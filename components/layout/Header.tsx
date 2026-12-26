@@ -83,6 +83,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         void loadCommandPalette();
+        setHidden(false);
         setPaletteMounted(true);
         setPaletteOpen((prev) => !prev);
       } else if (e.key === "Escape" && menuOpen) {
@@ -93,7 +94,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
 
-  const isHidden = !isStudio && hidden;
+  const isHidden = !isStudio && !paletteOpen && hidden;
   const isDark = resolvedSurface === "dark";
   const textColor = isDark
     ? "text-[var(--ivory-50)]"
@@ -106,7 +107,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
     <>
       <header
         className={`${pathname === "/" || isStudio || pathname.startsWith("/contact") ? "fixed inset-x-0" : "sticky"} pointer-events-none top-0 z-[45] border-none bg-transparent ${
-          isReduced ? "" : "transition-transform duration-300"
+          isReduced || paletteOpen ? "" : "transition-transform duration-300"
         } ${isHidden ? "-translate-y-full" : "translate-y-0"}`}
       >
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-1 px-2 py-2.5 sm:gap-4 sm:px-6 sm:py-3 lg:px-8">
@@ -165,6 +166,7 @@ export function Header({ surface }: { surface?: "light" | "dark" }) {
               onPointerEnter={() => void loadCommandPalette()}
               onClick={() => {
                 void loadCommandPalette();
+                setHidden(false);
                 setPaletteMounted(true);
                 setPaletteOpen((prev) => !prev);
               }}

@@ -466,11 +466,11 @@ export function HomeAnimatedSections() {
       {/* Part 2: The Lookbook — Concept Studies Infinite Bento + Designer's Eye Inspection */}
       <LookbookSection />
 
-      {/* Part 3: Iconic Photographic "ABOUT AURÉVE" Spread — The Atelier Philosophy + 01–04 Deliverables */}
+      {/* Part 3: Calm Editorial "ABOUT AURÉVE" Spread — Philosophy + 01–04 Deliverables */}
       <section
         id="atelier"
         aria-labelledby="about-aureve-heading"
-        className="overflow-x-clip bg-[var(--surface-page)] px-5 pt-12 pb-24 text-[var(--text-primary)] sm:px-8 sm:pt-16 sm:pb-28"
+        className="overflow-x-clip bg-[var(--surface-page)] px-5 pt-16 pb-24 text-[var(--text-primary)] sm:px-8 sm:pt-24 sm:pb-32"
       >
         <div className="mx-auto max-w-[1280px]">
           <m.div
@@ -479,81 +479,50 @@ export function HomeAnimatedSections() {
             viewport={VIEWPORT_ONCE}
             transition={{ duration: isReduced ? 0 : 0.8, ease: EDITORIAL_EASE }}
             style={{ transformOrigin: "left center" }}
-            className="mb-10 h-px w-full bg-[var(--border-subtle)] md:mb-12"
+            className="mb-10 h-px w-full bg-[var(--border-subtle)] md:mb-14"
             aria-hidden="true"
           />
 
-          {/* Monumental Right-Aligned ABOUT AURÉVE Editorial Masthead */}
-          <div className="grid grid-cols-1 items-end gap-4 md:grid-cols-12 md:gap-4">
-            <m.p
-              initial={isReduced ? false : { opacity: 0, x: -22 }}
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={VIEWPORT_ONCE}
-              transition={{ duration: isReduced ? 0 : 0.6, ease: EDITORIAL_EASE }}
-              className="font-mono text-[10.5px] leading-[1.55] tracking-[0.18em] uppercase text-[var(--text-accent)] md:col-span-3 md:self-start md:pt-2"
-            >
-              THE ATELIER —
-              <br />
-              PHILOSOPHY &amp;
-              <br />
-              COMMISSION
-            </m.p>
-
-            <div className="overflow-hidden pt-5 pb-2 -mt-5 -mb-2 md:col-span-9">
-              <m.h2
-                id="about-aureve-heading"
-                initial={isReduced ? false : { opacity: 0, y: "55%" }}
-                whileInView={{ opacity: 1, y: "0%" }}
-                viewport={VIEWPORT_ONCE}
-                transition={{ duration: isReduced ? 0 : 0.72, delay: 0.08, ease: EDITORIAL_EASE }}
-                className="font-display text-right text-[clamp(2.4rem,8.4vw,6.8rem)] leading-[1.02] font-normal tracking-[-0.025em] whitespace-nowrap uppercase"
-              >
-                <span className="text-[var(--text-primary)]">ABOUT </span>
-                <span className="text-[#5C3B28] [[data-appearance=burgundy]_&]:text-[var(--gold-300)]">
-                  AURÉVE
-                </span>
-              </m.h2>
-            </div>
-          </div>
-
-          {/* Quiet House Philosophy Band (Spaces Shaped by Identity, Not Templates) */}
-          <div className="mt-10 grid grid-cols-1 gap-6 border-t border-[var(--border-subtle)] pt-8 md:mt-12 md:grid-cols-12 md:items-end">
-            <div className="md:col-span-6">
-              <h3 className="font-display text-[clamp(1.75rem,3vw,2.65rem)] leading-[1.08] font-normal tracking-[-0.015em] text-[var(--text-primary)]">
-                Spaces Shaped by Identity, Not Templates.
-              </h3>
-            </div>
-            <div className="md:col-span-6 md:pl-8">
-              <p className="max-w-[54ch] text-[14.5px] leading-[1.7] text-[var(--text-secondary)]">
-                Grounded in formal interior design academy training, Auréve Studio composes
-                personality-driven environments inspired by film, music, sport, anime, and
-                architectural heritage—never generic beige formulas.
+          {/* Single Quiet Masthead + One-Line Studio Note (no stacked double headers) */}
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-12 md:items-end md:gap-8">
+            <div className="md:col-span-7">
+              <p className="font-mono text-[10px] tracking-[0.22em] uppercase text-[var(--text-accent)]">
+                The Atelier
               </p>
-              <p className="font-display mt-3 text-sm italic text-[var(--text-muted)]">
-                Auréve Studio — Bespoke Spatial Direction
+              <div className="mt-2 overflow-hidden pb-1">
+                <m.h2
+                  id="about-aureve-heading"
+                  initial={isReduced ? false : { opacity: 0, y: "50%" }}
+                  whileInView={{ opacity: 1, y: "0%" }}
+                  viewport={VIEWPORT_ONCE}
+                  transition={{ duration: isReduced ? 0 : 0.7, ease: EDITORIAL_EASE }}
+                  className="font-display text-[clamp(2.5rem,7vw,5.8rem)] leading-[0.98] font-normal tracking-[-0.025em] whitespace-nowrap uppercase"
+                >
+                  <span className="text-[var(--text-primary)]">ABOUT </span>
+                  <span className="text-[#5C3B28] [[data-appearance=burgundy]_&]:text-[var(--gold-300)]">
+                    AURÉVE
+                  </span>
+                </m.h2>
+              </div>
+            </div>
+
+            <div className="md:col-span-5 md:pb-2">
+              <p className="max-w-[44ch] text-[14.5px] leading-[1.7] text-[var(--text-secondary)]">
+                Spaces shaped by identity, not templates. Grounded in formal interior design
+                training, we compose personality-driven rooms inspired by film, music, sport,
+                anime, and heritage.
               </p>
             </div>
           </div>
 
-          {/* Mobile (< md): Horizontal Photographic Editorial Spread (01–04 Deliverables) */}
+          {/* Mobile (< md): Clean Borderless Photographic Carousel (01–04 Deliverables) */}
           <div className="mt-10 md:hidden">
-            <div className="mb-4 flex items-center justify-between border-y border-[var(--text-primary)]/20 py-2.5">
-              <span
-                className="font-display text-lg font-semibold tracking-[0.22em] uppercase text-[var(--text-primary)]"
-                style={{
-                  WebkitTextFillColor: "transparent",
-                  WebkitTextStroke: "0.85px currentColor",
-                  opacity: 0.65,
-                }}
-              >
-                AURÉVE · STUDIO
-              </span>
-              <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--text-muted)]">
-                What You Walk Away With · 01—04 →
-              </span>
+            <div className="mb-4 flex items-center justify-between font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
+              <span>What You Walk Away With</span>
+              <span>01 — 04 →</span>
             </div>
 
-            <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-3">
+            <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-2">
               {ATELIER_DELIVERABLES.map((item, idx) => (
                 <m.article
                   key={item.index}
@@ -561,19 +530,12 @@ export function HomeAnimatedSections() {
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={VIEWPORT_ONCE}
                   transition={{
-                    duration: isReduced ? 0 : 0.58,
-                    delay: isReduced ? 0 : idx * 0.06,
+                    duration: isReduced ? 0 : 0.55,
+                    delay: isReduced ? 0 : idx * 0.05,
                     ease: EDITORIAL_EASE,
                   }}
-                  className="flex w-[84vw] max-w-[332px] shrink-0 snap-center flex-col border border-[var(--border-subtle)] bg-[var(--surface-page)]"
+                  className="flex w-[82vw] max-w-[320px] shrink-0 snap-center flex-col"
                 >
-                  <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2">
-                    <span className="font-mono text-[10px] tracking-[0.18em] uppercase tabular-nums text-[var(--text-accent)]">
-                      {item.index} / 04
-                    </span>
-                    <span className="h-px w-6 bg-[var(--border-strong)]" aria-hidden="true" />
-                  </div>
-
                   <Link
                     href={item.href}
                     className="group relative block aspect-[16/10] w-full overflow-hidden bg-[var(--surface-media)]"
@@ -587,32 +549,24 @@ export function HomeAnimatedSections() {
                     />
                   </Link>
 
-                  <div className="flex flex-1 flex-col justify-between p-4">
-                    <div>
-                      <h4 className="font-display text-xl leading-snug font-normal text-[var(--text-primary)]">
-                        {item.heading}
-                      </h4>
-                      <p className="mt-2 text-[13px] leading-[1.6] text-[var(--text-secondary)]">
-                        {item.description}
-                      </p>
-                    </div>
-
-                    <div className="mt-4 border-t border-[var(--border-subtle)] pt-3">
-                      <Link
-                        href={item.href}
-                        className="inline-flex items-center gap-1.5 font-mono text-[10.5px] tracking-[0.14em] uppercase text-[var(--text-accent)]"
-                      >
-                        <span>{item.ctaLabel}</span>
-                      </Link>
-                    </div>
+                  <div className="pt-4">
+                    <p className="font-mono text-[10px] tracking-[0.18em] tabular-nums text-[var(--text-accent)]">
+                      {item.index}
+                    </p>
+                    <h3 className="font-display mt-1 text-[1.35rem] leading-snug font-normal text-[var(--text-primary)]">
+                      {item.heading}
+                    </h3>
+                    <p className="mt-1.5 text-[13px] leading-[1.6] text-[var(--text-secondary)]">
+                      {item.description}
+                    </p>
                   </div>
                 </m.article>
               ))}
             </div>
           </div>
 
-          {/* Desktop (md+): Iconic Architectural Hairline Frame + Vertical Outlined Serif Spine + 4 Photographic Commission Rows */}
-          <div className="relative mt-14 hidden md:block">
+          {/* Desktop (md+): Spacious Architectural Frame + Vertical Serif Spine + 4 Clean Commission Rows */}
+          <div className="relative mt-16 hidden md:block">
             <m.div
               aria-hidden="true"
               initial={isReduced ? false : { scaleY: 0, opacity: 0 }}
@@ -620,10 +574,10 @@ export function HomeAnimatedSections() {
               viewport={VIEWPORT_ONCE}
               transition={{ duration: isReduced ? 0 : 0.9, ease: EDITORIAL_EASE }}
               style={{ transformOrigin: "top left" }}
-              className="pointer-events-none absolute top-0 bottom-0 left-0 w-[43%] border-t border-r border-b border-[var(--text-primary)]/24"
+              className="pointer-events-none absolute top-0 bottom-0 left-0 w-[43%] border-t border-r border-b border-[var(--text-primary)]/18"
             />
 
-            <div className="grid grid-cols-12 gap-0 py-10">
+            <div className="grid grid-cols-12 gap-0 py-12">
               <m.div
                 aria-hidden="true"
                 initial={isReduced ? false : { opacity: 0, y: 34 }}
@@ -633,24 +587,20 @@ export function HomeAnimatedSections() {
                 className="relative col-span-2 flex items-center justify-center select-none"
               >
                 <span
-                  className="font-display text-[clamp(4.4rem,6.4vw,6.1rem)] leading-none font-semibold tracking-[0.22em] whitespace-nowrap uppercase text-[var(--text-primary)]"
+                  className="font-display text-[clamp(4.2rem,6vw,5.8rem)] leading-none font-semibold tracking-[0.22em] whitespace-nowrap uppercase text-[var(--text-primary)]"
                   style={{
                     writingMode: "vertical-rl",
                     transform: "rotate(180deg)",
                     WebkitTextFillColor: "transparent",
-                    WebkitTextStroke: "1.15px currentColor",
-                    opacity: 0.42,
+                    WebkitTextStroke: "1px currentColor",
+                    opacity: 0.34,
                   }}
                 >
                   AURÉVE · STUDIO
                 </span>
               </m.div>
 
-              <div className="col-span-10 space-y-14">
-                <p className="font-mono text-[10.5px] tracking-[0.22em] uppercase text-[var(--text-accent)]">
-                  THE COMMISSION — WHAT YOU WALK AWAY WITH
-                </p>
-
+              <div className="col-span-10 space-y-16">
                 {ATELIER_DELIVERABLES.map((item, idx) => (
                   <div
                     key={item.index}
@@ -660,12 +610,12 @@ export function HomeAnimatedSections() {
                       initial={isReduced ? false : { opacity: 0, y: 20 }}
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={VIEWPORT_ONCE}
-                      transition={{ duration: isReduced ? 0 : 0.72, delay: idx * 0.04, ease: EDITORIAL_EASE }}
+                      transition={{ duration: isReduced ? 0 : 0.7, delay: idx * 0.04, ease: EDITORIAL_EASE }}
                       className="relative z-10 col-span-5"
                     >
                       <Link
                         href={item.href}
-                        className="group block aspect-[16/10] w-full overflow-hidden border border-[var(--border-subtle)] bg-[var(--surface-media)]"
+                        className="group block aspect-[16/10] w-full overflow-hidden bg-[var(--surface-media)]"
                       >
                         <img
                           src={item.imageSrc}
@@ -678,42 +628,34 @@ export function HomeAnimatedSections() {
                     </m.div>
 
                     <m.div
-                      initial={isReduced ? false : { opacity: 0, x: 22 }}
+                      initial={isReduced ? false : { opacity: 0, x: 20 }}
                       whileInView={{ opacity: 1, x: 0 }}
                       viewport={VIEWPORT_ONCE}
                       transition={{
-                        duration: isReduced ? 0 : 0.68,
+                        duration: isReduced ? 0 : 0.65,
                         delay: isReduced ? 0 : 0.08,
                         ease: EDITORIAL_EASE,
                       }}
-                      className="col-span-5 flex flex-col justify-center pr-4"
+                      className="col-span-5 flex flex-col justify-center pr-6"
                     >
-                      <span className="font-mono text-xs tracking-[0.2em] tabular-nums text-[var(--text-accent)]">
+                      <span className="font-mono text-[10.5px] tracking-[0.2em] tabular-nums text-[var(--text-accent)]">
                         {item.index}
                       </span>
 
-                      <div className="mt-2.5 flex items-center justify-between gap-4">
-                        <h4 className="font-display text-[1.55rem] leading-snug font-normal tracking-[-0.01em] text-[var(--text-primary)]">
-                          {item.heading}
-                        </h4>
-                        <span
-                          aria-hidden="true"
-                          className="h-px w-6 shrink-0 bg-[var(--border-strong)]"
-                        />
-                      </div>
+                      <h3 className="font-display mt-2 text-[1.6rem] leading-snug font-normal tracking-[-0.01em] text-[var(--text-primary)]">
+                        {item.heading}
+                      </h3>
 
-                      <p className="mt-3 max-w-[40ch] text-[14px] leading-[1.66] text-[var(--text-secondary)]">
+                      <p className="mt-2.5 max-w-[38ch] text-[14px] leading-[1.68] text-[var(--text-secondary)]">
                         {item.description}
                       </p>
 
-                      <div className="mt-4">
-                        <Link
-                          href={item.href}
-                          className="inline-flex items-center gap-1.5 border-b border-transparent pb-0.5 font-mono text-[10.5px] tracking-[0.14em] uppercase text-[var(--text-accent)] transition-colors hover:border-[var(--text-accent)]"
-                        >
-                          <span>{item.ctaLabel}</span>
-                        </Link>
-                      </div>
+                      <Link
+                        href={item.href}
+                        className="mt-4 inline-flex w-fit items-center gap-1.5 border-b border-transparent pb-0.5 font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--text-accent)] transition-colors hover:border-[var(--text-accent)]"
+                      >
+                        <span>{item.ctaLabel}</span>
+                      </Link>
                     </m.div>
                   </div>
                 ))}
@@ -721,10 +663,10 @@ export function HomeAnimatedSections() {
             </div>
           </div>
 
-          <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-8">
+          <div className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-subtle)] pt-8">
             <Link
               href="/aureve"
-              className="inline-flex items-center gap-2 border-b border-[var(--border-strong)] pb-1 font-mono text-[11px] tracking-[0.16em] uppercase text-[var(--text-primary)] transition-colors hover:border-[var(--text-accent)] hover:text-[var(--text-accent)]"
+              className="inline-flex items-center gap-2 border-b border-[var(--border-strong)] pb-1 font-mono text-[10.5px] tracking-[0.16em] uppercase text-[var(--text-primary)] transition-colors hover:border-[var(--text-accent)] hover:text-[var(--text-accent)]"
             >
               <span>Read the Auréve Story</span>
               <span aria-hidden="true">→</span>
@@ -732,7 +674,7 @@ export function HomeAnimatedSections() {
 
             <Link
               href="/contact"
-              className="inline-flex min-h-[44px] items-center gap-2.5 border border-[var(--text-primary)] bg-[var(--text-primary)] px-6 py-2.5 font-mono text-[11px] tracking-[0.16em] uppercase text-[var(--surface-page)] transition-colors hover:bg-transparent hover:text-[var(--text-primary)]"
+              className="inline-flex min-h-[44px] items-center gap-2.5 border border-[var(--text-primary)] bg-[var(--text-primary)] px-6 py-2.5 font-mono text-[10.5px] tracking-[0.16em] uppercase text-[var(--surface-page)] transition-colors hover:bg-transparent hover:text-[var(--text-primary)]"
             >
               <span>Book a Private Consultation</span>
               <span aria-hidden="true">→</span>

@@ -74,84 +74,65 @@ export function LookbookStudyModal({ item, onClose }: LookbookStudyModalProps) {
           </div>
         </div>
 
-        {/* Right Column: Structured "Designer's Eye" Dossier */}
-        <div className="flex flex-col justify-between p-6 sm:p-8 md:col-span-6 md:max-h-[92dvh] md:overflow-y-auto md:p-10">
+        {/* Right Column: Minimal Editorial "Designer's Eye" Spread */}
+        <div className="flex flex-col justify-between p-6 sm:p-9 md:col-span-6 md:max-h-[92dvh] md:overflow-y-auto md:p-11">
           <div>
-            <p className="font-mono text-[10px] tracking-[0.22em] uppercase text-[var(--text-accent)]">
-              DESIGNER&apos;S EYE · STUDY {item.index}
+            <p className="font-mono text-[10px] tracking-[0.2em] uppercase text-[var(--text-accent)]">
+              STUDY {item.index} · {dossier.direction}
             </p>
             <h3
               id="study-modal-title"
-              className="font-display mt-2.5 pr-8 text-[clamp(1.65rem,2.6vw,2.35rem)] leading-[1.08] font-normal tracking-[-0.015em] text-[var(--text-primary)]"
+              className="font-display mt-3 pr-10 text-[clamp(1.75rem,2.7vw,2.45rem)] leading-[1.06] font-normal tracking-[-0.015em] text-[var(--text-primary)]"
             >
               {item.label}
             </h3>
 
-            <dl className="mt-6 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
-              {/* Direction */}
-              <div className="py-4">
-                <dt className="font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
-                  Direction
-                </dt>
-                <dd className="mt-1.5 text-sm font-medium text-[var(--text-primary)]">
-                  {dossier.direction}
-                </dd>
+            <p className="mt-5 max-w-[44ch] text-[14.5px] leading-[1.7] text-[var(--text-secondary)]">
+              {dossier.spatialRationale}
+            </p>
+
+            {/* Quiet 1px hairline + minimalist Material, Palette & Light colophon */}
+            <div className="mt-7 border-t border-[var(--border-subtle)] pt-6">
+              <div className="flex items-center justify-between gap-4">
+                <span className="font-mono text-[9.5px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
+                  Palette
+                </span>
+                <div className="flex items-center gap-2">
+                  {dossier.swatches.map((swatch) => (
+                    <span
+                      key={swatch.name}
+                      title={swatch.name}
+                      aria-label={swatch.name}
+                      className="h-4 w-4 rounded-full border border-white/15 ring-1 ring-black/10"
+                      style={{ backgroundColor: swatch.hex }}
+                    />
+                  ))}
+                </div>
               </div>
 
-              {/* Material & Color Palette */}
-              <div className="py-4">
-                <dt className="font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
-                  Material &amp; Color Palette
-                </dt>
-                <dd className="mt-2.5">
-                  <div className="flex flex-wrap items-center gap-3">
-                    {dossier.swatches.map((swatch) => (
-                      <div key={swatch.name} className="inline-flex items-center gap-1.5">
-                        <span
-                          aria-hidden="true"
-                          className="h-4 w-4 rounded-full border border-black/15"
-                          style={{ backgroundColor: swatch.hex }}
-                        />
-                        <span className="font-mono text-[10px] tracking-[0.06em] text-[var(--text-secondary)]">
-                          {swatch.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="mt-2.5 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-                    {dossier.materialsCallout}
-                  </p>
-                </dd>
-              </div>
-
-              {/* Lighting Strategy */}
-              <div className="py-4">
-                <dt className="font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
-                  Lighting Strategy
-                </dt>
-                <dd className="mt-1.5 text-[13.5px] leading-relaxed text-[var(--text-secondary)]">
-                  {dossier.lightingStrategy}
-                </dd>
-              </div>
-
-              {/* Spatial Rationale */}
-              <div className="py-4">
-                <dt className="font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--text-muted)]">
-                  Spatial Rationale
-                </dt>
-                <dd className="mt-1.5 text-[13.5px] leading-[1.65] text-[var(--text-secondary)]">
-                  {dossier.spatialRationale}
-                </dd>
-              </div>
-            </dl>
+              <dl className="mt-5 space-y-3 text-[13px] leading-relaxed">
+                <div className="grid grid-cols-[76px_1fr] items-baseline gap-3">
+                  <dt className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-[var(--text-muted)]">
+                    Materials
+                  </dt>
+                  <dd className="text-[var(--text-secondary)]">{dossier.materialsCallout}</dd>
+                </div>
+                <div className="grid grid-cols-[76px_1fr] items-baseline gap-3">
+                  <dt className="font-mono text-[9.5px] tracking-[0.16em] uppercase text-[var(--text-muted)]">
+                    Light
+                  </dt>
+                  <dd className="text-[var(--text-secondary)]">{dossier.lightingStrategy}</dd>
+                </div>
+              </dl>
+            </div>
           </div>
 
-          {/* Action Bridge */}
-          <div className="mt-7 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          {/* Clean single-line Action Bridge */}
+          <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-[var(--border-subtle)] pt-6">
             <Link
               href={dossier.studioHref}
               onClick={onClose}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 border border-[var(--text-primary)] bg-[var(--text-primary)] px-5 py-2.5 font-mono text-[10.5px] tracking-[0.16em] uppercase text-[var(--surface-page)] transition-colors hover:bg-transparent hover:text-[var(--text-primary)]"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 whitespace-nowrap border border-[var(--text-primary)] bg-[var(--text-primary)] px-5 py-2 font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--surface-page)] transition-colors hover:bg-transparent hover:text-[var(--text-primary)]"
             >
               <span>Explore in 3D Studio</span>
               <span aria-hidden="true">→</span>
@@ -159,9 +140,9 @@ export function LookbookStudyModal({ item, onClose }: LookbookStudyModalProps) {
             <Link
               href={dossier.inquiryHref}
               onClick={onClose}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 border border-[var(--border-strong)] px-5 py-2.5 font-mono text-[10.5px] tracking-[0.14em] uppercase text-[var(--text-primary)] transition-colors hover:border-[var(--text-accent)] hover:text-[var(--text-accent)]"
+              className="inline-flex min-h-[42px] items-center justify-center whitespace-nowrap px-3 py-2 font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--text-secondary)] underline decoration-[var(--border-strong)] underline-offset-4 transition-colors hover:text-[var(--text-accent)] hover:decoration-[var(--text-accent)]"
             >
-              <span>Inquire About This Direction</span>
+              Inquire
             </Link>
           </div>
         </div>
