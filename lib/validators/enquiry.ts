@@ -25,6 +25,49 @@ export const enquiryPreviewImageSchema = z
   })
   .strict();
 
+export const enquiryCustomArtworkSchema = z
+  .object({
+    label: z.string().trim().min(1).max(80).default("Client Uploaded Artwork"),
+    src: z
+      .string()
+      .min(1)
+      .max(550_000)
+      .refine(
+        (v) =>
+          /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(v) ||
+          /^\/images\//i.test(v) ||
+          /^https:\/\//i.test(v),
+        {
+          message: "Custom artwork must be a valid image data URL, gallery path, or HTTPS link.",
+        },
+      ),
+  })
+  .strict();
+
+export const enquiryStudioSpecSchema = z
+  .object({
+    roomName: z.string().trim().max(80).optional(),
+    themeName: z.string().trim().max(100).optional(),
+    mode: z.enum(["owner", "renter"]).optional(),
+    lightingLabel: z.string().trim().max(60).optional(),
+    choiceCount: z.number().int().min(0).max(200).optional(),
+    preferences: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+    highlights: z
+      .array(
+        z
+          .object({
+            label: z.string().trim().min(1).max(60),
+            value: z.string().trim().min(1).max(140),
+            swatchHex: z.string().trim().max(16).optional(),
+          })
+          .strict(),
+      )
+      .max(16)
+      .optional(),
+    studioNotes: z.string().trim().max(1200).optional(),
+  })
+  .strict();
+
 export const enquirySchema = z
   .object({
     name: z.string().trim().min(2).max(100),
@@ -45,7 +88,9 @@ export const enquirySchema = z
       .regex(/^[0-9A-HJKMNP-TV-Z]{20}$/)
       .optional(),
     roomBrief: enquiryRoomBriefSchema.optional(),
-    previewImages: z.array(enquiryPreviewImageSchema).max(4).optional(),
+    studioSpec: enquiryStudioSpecSchema.optional(),
+    previewImages: z.array(enquiryPreviewImageSchema).max(6).optional(),
+    customArtwork: enquiryCustomArtworkSchema.optional(),
     consent: z.literal(true),
     website: z.string().max(0).optional(),
     turnstileToken: z.string().min(1),

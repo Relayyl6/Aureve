@@ -309,6 +309,7 @@ export function ConsultForm({
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
   const [draftOwnership, setDraftOwnership] = useState<string | null>(null);
   const [briefExpanded, setBriefExpanded] = useState(() => fromStudio);
+  const [dossierOpen, setDossierOpen] = useState(false);
   const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
@@ -481,10 +482,34 @@ export function ConsultForm({
             captureKind: roomBrief.captureKind,
           }
         : undefined,
+      studioSpec:
+        activeDesign || highlights.length > 0 || selectedPreferences.length > 0 || briefNotes.trim()
+          ? {
+              roomName: activeRoomPack?.name,
+              themeName: resolvedTheme?.name,
+              mode: activeDesign?.mode,
+              lightingLabel: activeDesign ? copy.viz.lights[activeDesign.lighting.preset] : undefined,
+              choiceCount: choiceCount > 0 ? choiceCount : undefined,
+              preferences:
+                selectedPreferences.length > 0 ? selectedPreferences.slice(0, 12) : undefined,
+              highlights:
+                highlights.length > 0
+                  ? highlights.slice(0, 16).map((h) => ({
+                      label: h.label,
+                      value: h.value,
+                      swatchHex: h.swatchHex,
+                    }))
+                  : undefined,
+              studioNotes: briefNotes.trim() ? briefNotes.trim().slice(0, 1200) : undefined,
+            }
+          : undefined,
       previewImages:
         snapshots.length > 0
-          ? snapshots.slice(0, 4).map((s) => ({ label: s.label, dataUrl: s.dataUrl }))
+          ? snapshots.slice(0, 5).map((s) => ({ label: s.label, dataUrl: s.dataUrl }))
           : undefined,
+      customArtwork: customArtUrl
+        ? { label: "Client Uploaded Artwork", src: customArtUrl }
+        : undefined,
       consent: formData.get("consent") === "on",
       website: String(formData.get("website") ?? ""),
       turnstileToken: "pending-turnstile-widget",
@@ -598,239 +623,211 @@ export function ConsultForm({
                 </span>
               </button>
 
-              {/* Expandable Brief Body */}
+              {/* Streamlined Editorial Brief Body — zero nested-box clutter, full dossier on demand */}
               {briefExpanded ? (
-                <div className="space-y-5 border-t border-[#EAE3D8] px-5 pt-4 pb-5 sm:px-6 sm:pb-6 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
-                  {/* Bespoke Captured Room Description for Auréve Team */}
-                  {roomBrief ? (
-                    <div className="space-y-3 rounded-xl border border-[#DFD4C4] bg-[#FAF8F4] p-4 [[data-appearance=burgundy]_&]:border-[#C89B54]/28 [[data-appearance=burgundy]_&]:bg-[#1D0710]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DFD5C6] bg-white px-2.5 py-0.5 text-[10px] font-medium tracking-[0.14em] text-[#4A0E1E] uppercase [[data-appearance=burgundy]_&]:border-[#C89B54]/35 [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
-                          {roomBrief.source === "ai" ? (
-                            <Sparkles size={11} aria-hidden="true" />
-                          ) : null}
-                          <span>
-                            {roomBrief.source === "ai"
-                              ? "AI Room Description"
-                              : "Studio Architectural Brief"}
+                <div className="space-y-4 border-t border-[#EAE3D8] px-4 pt-4 pb-5 sm:px-6 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                  {/* 1. Primary Hero Capture + Compact Angle Strip */}
+                  {snapshots[0] ? (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setLightboxIndex(0)}
+                        className="group relative block w-full cursor-pointer overflow-hidden rounded-xl border border-[#E2D9CC] bg-[#180A0F] text-left [[data-appearance=burgundy]_&]:border-[#C89B54]/24"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={snapshots[0].dataUrl}
+                          alt={`Bespoke room capture — ${snapshots[0].label}`}
+                          className="aspect-[16/9] w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                        />
+                        <span className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/35 to-transparent px-3 py-2 font-mono text-[10px] tracking-[0.12em] uppercase text-[#FAF9F6]">
+                          <span className="truncate">
+                            {snapshots[0].label}
+                            {snapshots.length > 1 ? ` · ${snapshots.length} views` : ""}
                           </span>
+                          <Expand size={12} aria-hidden="true" className="shrink-0 opacity-85" />
                         </span>
-                        {roomBrief.dimsLabel ? (
-                          <span className="text-[11px] font-medium tabular-nums text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/70">
-                            {roomBrief.dimsLabel}
-                          </span>
-                        ) : null}
-                      </div>
+                      </button>
 
-                      {snapshots[0] ? (
+                      {snapshots.length > 1 ? (
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(showAllSnapshots ? snapshots.slice(1) : snapshots.slice(1, 5)).map(
+                            (snap, idx) => (
+                              <button
+                                key={`${snap.viewpointId}-${idx + 1}`}
+                                type="button"
+                                onClick={() => setLightboxIndex(idx + 1)}
+                                aria-label={`Inspect ${snap.label} (${idx + 2} of ${snapshots.length})`}
+                                className="group relative aspect-[16/10] cursor-pointer overflow-hidden rounded-md border border-[#E2D9CC] bg-[#180A0F] [[data-appearance=burgundy]_&]:border-[#C89B54]/22"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={snap.dataUrl}
+                                  alt={`${activeRoomPack?.name ?? "Studio room"} — ${snap.label}`}
+                                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                />
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      ) : null}
+
+                      {snapshots.length > 5 ? (
                         <button
                           type="button"
-                          onClick={() => setLightboxIndex(0)}
-                          className="group relative block w-full cursor-pointer overflow-hidden rounded-lg border border-[#E2D9CC] text-left [[data-appearance=burgundy]_&]:border-[#C89B54]/24"
+                          onClick={() => setShowAllSnapshots((prev) => !prev)}
+                          className="cursor-pointer font-mono text-[10px] tracking-[0.14em] uppercase text-[#7A5E35] hover:underline [[data-appearance=burgundy]_&]:text-[#E3C27A]"
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={snapshots[0].dataUrl}
-                            alt={`Bespoke room capture — ${snapshots[0].label}`}
-                            className="aspect-[16/9] w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                          />
-                          <span className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/40 to-transparent px-3 py-2 text-[11px] font-medium text-[#FAF9F6]">
-                            <span className="truncate">
-                              {snapshots[0].label}
-                              {snapshots.length > 1 ? ` · +${snapshots.length - 1} more views` : ""}
-                            </span>
-                            <Expand size={12} aria-hidden="true" className="shrink-0 opacity-85" />
-                          </span>
+                          {showAllSnapshots
+                            ? "Show fewer angles"
+                            : `+ View all ${snapshots.length} captured angles`}
                         </button>
                       ) : null}
-
-                      <p className="text-xs leading-relaxed text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/90">
-                        {roomBrief.narrative}
-                      </p>
-
-                      {roomBrief.teamHighlights.length > 0 ? (
-                        <ul className="space-y-1 border-t border-[#EAE2D6] pt-2.5 text-[11px] leading-snug text-[#5E4D52] [[data-appearance=burgundy]_&]:border-[#C89B54]/20 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
-                          {roomBrief.teamHighlights.slice(0, 5).map((line, i) => (
-                            <li key={i} className="flex items-start gap-2">
-                              <span
-                                aria-hidden="true"
-                                className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#C89B54]"
-                              />
-                              <span>{line}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
                     </div>
                   ) : null}
 
-                  {activeDesign && activeRoomPack && resolvedTheme ? (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
-                        <span className="rounded-full bg-[#F4EFE7] px-2.5 py-0.5 font-medium text-[#3A1923] [[data-appearance=burgundy]_&]:bg-[#35101D] [[data-appearance=burgundy]_&]:text-[#E8C98F]">
-                          {activeDesign.mode === "renter" ? "Renter mode" : "Owner mode"}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{copy.viz.lights[activeDesign.lighting.preset]} lighting</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{choiceCount} choices</span>
-                        {design?.id ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono text-[11px]">{design.id}</span>
-                          </>
-                        ) : null}
-                      </div>
-
+                  {/* 2. Single Hairline Spec Summary Strip + Edit in 3D */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#EAE3D8] py-2.5 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                    <p className="font-mono text-[10.5px] tracking-[0.06em] text-[#5E4D52] tabular-nums [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
+                      {[
+                        roomBrief?.dimsLabel,
+                        activeDesign
+                          ? activeDesign.mode === "renter"
+                            ? "Renter"
+                            : "Owner"
+                          : null,
+                        activeDesign ? copy.viz.lights[activeDesign.lighting.preset] : null,
+                        choiceCount > 0 ? `${choiceCount} choices` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    {activeDesign ? (
                       <Link
                         href={`/visualise#theme=${encodeURIComponent(activeDesign.themeId)}&room=${encodeURIComponent(activeDesign.roomId)}`}
-                        className="inline-flex min-h-[34px] items-center rounded-full border border-[#D8CEC0] bg-[#FAF9F6] px-3.5 text-xs font-medium text-[#180A0F] transition-colors hover:border-[#4A0E1E] hover:text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/32 [[data-appearance=burgundy]_&]:bg-[#1A060C] [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
+                        className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#4A0E1E] underline underline-offset-4 hover:opacity-75 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
                       >
-                        Edit in 3D
+                        Edit in 3D ↗
                       </Link>
-                    </div>
+                    ) : null}
+                  </div>
+
+                  {/* 3. Concise Narrative Preview + Progressive Disclosure Dossier */}
+                  {roomBrief ? (
+                    <p
+                      className={`text-[13px] leading-[1.62] text-[#2C1A20] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/88 ${
+                        dossierOpen ? "" : "line-clamp-3"
+                      }`}
+                    >
+                      {roomBrief.narrative}
+                    </p>
                   ) : null}
 
-                  {/* Multi-Angle 3D Room Snapshots Contact Sheet (avoid duplicating a lone hero shot already shown in roomBrief) */}
-                  {snapshots.length > 0 && (!roomBrief || snapshots.length > 1) ? (
-                    <div className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <p className="flex items-center gap-1.5 text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-                            <Camera
-                              size={13}
-                              aria-hidden="true"
-                              className="text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#E3C27A]"
-                            />
-                            <span>
-                              {snapshots.length}{" "}
-                              {snapshots.length === 1 ? "room view" : "room views"} attached
-                            </span>
-                          </p>
-                          {snapshotCategorySummary ? (
-                            <p className="text-[11px] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/62">
-                              {snapshotCategorySummary}
+                  {(roomBrief && roomBrief.teamHighlights.length > 0) ||
+                  highlights.length > 0 ||
+                  selectedPreferences.length > 0 ||
+                  customArtUrl ? (
+                    <div>
+                      <button
+                        type="button"
+                        aria-expanded={dossierOpen}
+                        onClick={() => setDossierOpen((prev) => !prev)}
+                        className="flex w-full cursor-pointer items-center justify-between py-1 font-mono text-[10px] tracking-[0.16em] uppercase text-[#7A5E35] transition-colors hover:text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#FAF9F6]"
+                      >
+                        <span>
+                          {dossierOpen
+                            ? "Hide full architectural dossier"
+                            : "View full dossier (finishes, highlights & artwork)"}
+                        </span>
+                        <span>{dossierOpen ? "−" : "+"}</span>
+                      </button>
+
+                      {dossierOpen ? (
+                        <div className="mt-3 space-y-4 border-t border-[#EAE3D8] pt-3.5 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
+                          {roomBrief && roomBrief.teamHighlights.length > 0 ? (
+                            <ul className="space-y-1.5 text-[11.5px] leading-snug text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/75">
+                              {roomBrief.teamHighlights.slice(0, 6).map((line, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <span
+                                    aria-hidden="true"
+                                    className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#C89B54]"
+                                  />
+                                  <span>{line}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+
+                          {customArtUrl ? (
+                            <div className="flex items-center justify-between gap-3 border-t border-[#EAE3D8] pt-3 [[data-appearance=burgundy]_&]:border-[#C89B54]/16">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={customArtUrl}
+                                  alt="Your uploaded artwork"
+                                  className="h-11 w-11 shrink-0 rounded-md border border-[#DFD5C6] object-cover [[data-appearance=burgundy]_&]:border-[#C89B54]/30"
+                                />
+                                <div className="min-w-0">
+                                  <p className="flex items-center gap-1.5 text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                    <ImageIcon size={12} aria-hidden="true" className="text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]" />
+                                    <span>Attached wall artwork</span>
+                                  </p>
+                                  <p className="truncate text-[11px] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/62">
+                                    Included with your studio email
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setLightboxIndex(snapshots.length)}
+                                className="shrink-0 cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                              >
+                                Inspect
+                              </button>
+                            </div>
+                          ) : null}
+
+                          {highlights.length > 0 ? (
+                            <dl className="divide-y divide-[#EAE2D6] border-t border-[#EAE2D6] [[data-appearance=burgundy]_&]:divide-[#C89B54]/14 [[data-appearance=burgundy]_&]:border-[#C89B54]/14">
+                              {highlights.map((item) => (
+                                <div
+                                  key={item.key}
+                                  className="flex items-center justify-between gap-3 py-2 text-xs"
+                                >
+                                  <dt className="flex items-center gap-2 text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/62">
+                                    {item.swatchHex ? (
+                                      <span
+                                        aria-hidden="true"
+                                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
+                                        style={{ backgroundColor: item.swatchHex }}
+                                      />
+                                    ) : null}
+                                    <span>{item.label}</span>
+                                  </dt>
+                                  <dd className="truncate text-right font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                    {item.value}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : null}
+
+                          {selectedPreferences.length > 0 ? (
+                            <p className="border-t border-[#EAE2D6] pt-2.5 text-[11px] text-[#5E4D52] [[data-appearance=burgundy]_&]:border-[#C89B54]/14 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/70">
+                              <strong className="font-medium text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                                Preferences:{" "}
+                              </strong>
+                              {selectedPreferences.join(" · ")}
                             </p>
                           ) : null}
                         </div>
-
-                        {snapshots.length > DEFAULT_VISIBLE_SNAPSHOTS ? (
-                          <button
-                            type="button"
-                            onClick={() => setShowAllSnapshots((prev) => !prev)}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#D8CEC0] bg-[#FAF9F6] px-3 py-1 text-[11px] font-medium text-[#3A1923] transition-colors hover:border-[#4A0E1E] hover:bg-[#F3ECE2] [[data-appearance=burgundy]_&]:border-[#C89B54]/30 [[data-appearance=burgundy]_&]:bg-[#1A060C] [[data-appearance=burgundy]_&]:text-[#E8C98F] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:bg-[#35101D]"
-                          >
-                            {showAllSnapshots ? (
-                              <>
-                                <span>Show fewer</span>
-                                <ChevronUp size={12} aria-hidden="true" />
-                              </>
-                            ) : (
-                              <>
-                                <span>Expand all {snapshots.length}</span>
-                                <ChevronDown size={12} aria-hidden="true" />
-                              </>
-                            )}
-                          </button>
-                        ) : null}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {visibleSnapshots.map((snap, idx) => (
-                          <button
-                            key={`${snap.viewpointId}-${idx}`}
-                            type="button"
-                            onClick={() => setLightboxIndex(idx)}
-                            aria-label={`Inspect ${snap.label} (${idx + 1} of ${snapshots.length})`}
-                            className="group relative cursor-pointer overflow-hidden rounded-lg border border-[#E2D9CC] bg-[#F4EFE8] text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#16050B]"
-                          >
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={snap.dataUrl}
-                              alt={`${activeRoomPack?.name ?? "Studio room"} — ${snap.label}`}
-                              className="aspect-[16/10] w-full object-cover"
-                            />
-                            <span
-                              aria-hidden="true"
-                              className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#180A0F]/65 text-[#FAF9F6] opacity-0 transition-opacity group-hover:opacity-100"
-                            >
-                              <Expand size={10} />
-                            </span>
-                            <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-[#180A0F]/85 via-[#180A0F]/40 to-transparent px-1.5 py-1 text-[10px] font-medium text-[#FAF9F6]">
-                              {snap.label}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
+                      ) : null}
                     </div>
                   ) : null}
 
-                  {/* Uploaded Custom Artwork Preview */}
-                  {customArtUrl ? (
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E2D6C3] bg-[#FAF8F4] p-3 [[data-appearance=burgundy]_&]:border-[#C89B54]/24 [[data-appearance=burgundy]_&]:bg-[#1D0710]">
-                      <div className="flex min-w-0 items-center gap-3">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={customArtUrl}
-                          alt="Your uploaded artwork"
-                          className="h-14 w-14 shrink-0 rounded-lg border border-[#DFD5C6] object-cover [[data-appearance=burgundy]_&]:border-[#C89B54]/30"
-                        />
-                        <div className="min-w-0">
-                          <p className="flex items-center gap-1.5 text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-                            <ImageIcon
-                              size={13}
-                              aria-hidden="true"
-                              className="text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#E3C27A]"
-                            />
-                            <span>Your uploaded artwork</span>
-                          </p>
-                          <p className="mt-0.5 text-[11px] leading-snug text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/65">
-                            Included with your brief for framing and colour matching.
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxIndex(snapshots.length)}
-                        className="shrink-0 cursor-pointer rounded-full border border-[#D8CEC0] px-3 py-1.5 text-[11px] font-medium text-[#180A0F] transition-colors hover:border-[#4A0E1E] hover:text-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#C89B54]/32 [[data-appearance=burgundy]_&]:text-[#FAF9F6] [[data-appearance=burgundy]_&]:hover:border-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#E3C27A]"
-                      >
-                        Inspect
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {/* Key Finishes & Furniture Highlights */}
-                  {highlights.length > 0 ? (
-                    <div className="space-y-2">
-                      <p className="font-micro text-[10px] tracking-[0.18em] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#E3C27A]/85">
-                        Key finishes &amp; furniture highlights
-                      </p>
-                      <dl className="grid gap-2 sm:grid-cols-2">
-                        {highlights.map((item) => (
-                          <div
-                            key={item.key}
-                            className="flex items-center gap-2.5 rounded-lg border border-[#EAE2D6] bg-[#FAF8F4] px-3 py-2 [[data-appearance=burgundy]_&]:border-[#C89B54]/20 [[data-appearance=burgundy]_&]:bg-[#1D0710]"
-                          >
-                            {item.swatchHex ? (
-                              <span
-                                aria-hidden="true"
-                                className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#180A0F]/20 [[data-appearance=burgundy]_&]:border-white/30"
-                                style={{ backgroundColor: item.swatchHex }}
-                              />
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                              <dt className="text-[10px] tracking-wide text-[#6E5C62] uppercase [[data-appearance=burgundy]_&]:text-[#FAF9F6]/58">
-                                {item.label}
-                              </dt>
-                              <dd className="truncate text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-                                {item.value}
-                              </dd>
-                            </div>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  ) : null}
+                  <p className="border-t border-[#EAE3D8] pt-2.5 font-mono text-[9.5px] tracking-[0.12em] uppercase text-[#6E5C62] [[data-appearance=burgundy]_&]:border-[#C89B54]/14 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/52">
+                    Attached automatically to your studio email · views, finishes &amp; dossier
+                  </p>
                 </div>
               ) : null}
             </section>

@@ -24,6 +24,22 @@ export type ConsultationEmailPreviewImage = {
   dataUrl: string;
 };
 
+export type ConsultationEmailCustomArtwork = {
+  label: string;
+  src: string;
+};
+
+export type ConsultationEmailStudioSpec = {
+  roomName?: string;
+  themeName?: string;
+  mode?: "owner" | "renter";
+  lightingLabel?: string;
+  choiceCount?: number;
+  preferences?: string[];
+  highlights?: Array<{ label: string; value: string; swatchHex?: string }>;
+  studioNotes?: string;
+};
+
 export type ConsultationEmailPayload = {
   enquiryId: string;
   name: string;
@@ -35,7 +51,9 @@ export type ConsultationEmailPayload = {
   message: string;
   designUrl?: string;
   roomBrief?: ConsultationEmailRoomBrief;
+  studioSpec?: ConsultationEmailStudioSpec;
   previewImages?: ConsultationEmailPreviewImage[];
+  customArtwork?: ConsultationEmailCustomArtwork;
 };
 
 function parseDataUrlAttachment(
@@ -115,45 +133,100 @@ function buildOwnerEmailHtml(
     `;
   }
 
+  let studioSpecHtml = "";
+  if (payload.studioSpec) {
+    const spec = payload.studioSpec;
+    const summaryBits = [
+      spec.roomName,
+      spec.themeName,
+      spec.mode === "renter" ? "Renter mode" : spec.mode === "owner" ? "Owner mode" : null,
+      spec.lightingLabel ? `${spec.lightingLabel} lighting` : null,
+      typeof spec.choiceCount === "number" && spec.choiceCount > 0
+        ? `${spec.choiceCount} configured choices`
+        : null,
+    ].filter(Boolean);
+
+    const highlightsRows =
+      spec.highlights && spec.highlights.length > 0
+        ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="margin-top:12px;border-collapse:collapse;font-size:13px;">${spec.highlights
+            .map(
+              (h) => `
+          <tr>
+            <td style="width:140px;color:#6E5C62;border-bottom:1px solid #EFE8DC;">
+              ${
+                h.swatchHex
+                  ? `<span style="display:inline-block;width:10px;height:10px;border-radius:999px;background:${escapeHtml(h.swatchHex)};border:1px solid rgba(24,10,15,0.25);margin-right:6px;vertical-align:middle;"></span>`
+                  : ""
+              }<strong>${escapeHtml(h.label)}</strong>
+            </td>
+            <td style="color:#180A0F;border-bottom:1px solid #EFE8DC;">${escapeHtml(h.value)}</td>
+          </tr>`,
+            )
+            .join("")}</table>`
+        : "";
+
+    const prefsHtml =
+      spec.preferences && spec.preferences.length > 0
+        ? `<p style="margin:12px 0 0;font-size:12.5px;color:#4A0E1E;"><strong>Client Preferences:</strong> ${escapeHtml(spec.preferences.join(" · "))}</p>`
+        : "";
+
+    const notesHtml = spec.studioNotes
+      ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.6;color:#2C1A20;"><strong>Studio Notes:</strong> ${escapeHtml(spec.studioNotes)}</p>`
+      : "";
+
+    if (summaryBits.length > 0 || highlightsRows || prefsHtml || notesHtml) {
+      studioSpecHtml = `
+        <div style="margin:22px 0;padding:18px 20px;background:#FFFFFF;border:1px solid #E3DACB;border-radius:12px;">
+          <p style="margin:0 0 6px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
+            3D STUDIO SPECIFICATION &amp; FINISHES
+          </p>
+          ${
+            summaryBits.length > 0
+              ? `<p style="margin:0;font-size:13px;color:#2A0C16;font-weight:500;">${escapeHtml(summaryBits.join(" · "))}</p>`
+              : ""
+          }
+          ${highlightsRows}
+          ${prefsHtml}
+          ${notesHtml}
+        </div>
+      `;
+    }
+  }
+
+  const galleryRows: string[] = [];
+  for (let i = 0; i < inlineCids.length; i += 2) {
+    const pair = inlineCids.slice(i, i + 2);
+    galleryRows.push(
+      `<tr>${pair
+        .map(
+          (item) => `
+        <td width="50%" style="padding:0 6px 12px 0;vertical-align:top;">
+          <img src="cid:${item.cid}" alt="${escapeHtml(item.label)}" style="display:block;width:100%;height:auto;border-radius:8px;border:1px solid #E3DACB;" />
+          <p style="margin:6px 0 0;font-size:11px;color:#5E4D52;">${escapeHtml(item.label)}</p>
+        </td>`,
+        )
+        .join("")}</tr>`,
+    );
+  }
+
+  const remoteArtworkHtml =
+    payload.customArtwork && !payload.customArtwork.src.startsWith("data:")
+      ? `<p style="margin:8px 0 0;font-size:12px;color:#4A0E1E;"><strong>Selected Wall Artwork Reference:</strong> ${escapeHtml(payload.customArtwork.label)} (${escapeHtml(payload.customArtwork.src)})</p>`
+      : "";
+
   const galleryHtml =
-    inlineCids.length > 0
+    inlineCids.length > 0 || remoteArtworkHtml
       ? `
       <div style="margin:24px 0;">
         <p style="margin:0 0 12px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
-          CAPTURED 3D STUDIO VIEWS (${inlineCids.length})
+          ATTACHED 3D STUDIO VIEWS &amp; ARTWORK (${inlineCids.length})
         </p>
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-          <tr>
-            ${inlineCids
-              .slice(0, 2)
-              .map(
-                (item) => `
-              <td width="50%" style="padding:0 6px 12px 0;vertical-align:top;">
-                <img src="cid:${item.cid}" alt="${escapeHtml(item.label)}" style="display:block;width:100%;height:auto;border-radius:8px;border:1px solid #E3DACB;" />
-                <p style="margin:6px 0 0;font-size:11px;color:#5E4D52;">${escapeHtml(item.label)}</p>
-              </td>
-            `,
-              )
-              .join("")}
-          </tr>
-          ${
-            inlineCids.length > 2
-              ? `<tr>
-            ${inlineCids
-              .slice(2, 4)
-              .map(
-                (item) => `
-              <td width="50%" style="padding:0 6px 0 0;vertical-align:top;">
-                <img src="cid:${item.cid}" alt="${escapeHtml(item.label)}" style="display:block;width:100%;height:auto;border-radius:8px;border:1px solid #E3DACB;" />
-                <p style="margin:6px 0 0;font-size:11px;color:#5E4D52;">${escapeHtml(item.label)}</p>
-              </td>
-            `,
-              )
-              .join("")}
-          </tr>`
-              : ""
-          }
-        </table>
+        ${
+          galleryRows.length > 0
+            ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${galleryRows.join("")}</table>`
+            : ""
+        }
+        ${remoteArtworkHtml}
       </div>
     `
       : "";
@@ -204,6 +277,7 @@ function buildOwnerEmailHtml(
 
           ${galleryHtml}
           ${roomBriefHtml}
+          ${studioSpecHtml}
 
           <div style="margin:22px 0 0;padding-top:18px;border-top:1px solid #E5DDD0;">
             <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
@@ -253,10 +327,77 @@ function resolveSmtpTransportConfig() {
   };
 }
 
+function buildPlainTextDossier(payload: ConsultationEmailPayload): string {
+  const lines: string[] = [
+    "AURÉVE STUDIO — ARCHITECTURAL CONSULTATION DOSSIER",
+    `Reference: ${payload.enquiryId}`,
+    "==================================================",
+    "",
+    "CLIENT DETAILS",
+    `Name: ${payload.name}`,
+    `Email: ${payload.email}`,
+    `Phone / WhatsApp: ${payload.phone ?? "Not provided"}`,
+    `City: ${payload.city ?? "Not stated"}`,
+    `Property Type: ${payload.propertyType ?? "Not specified"}`,
+    `Ownership Mode: ${payload.ownership ?? "Not specified"}`,
+  ];
+  if (payload.designUrl) {
+    lines.push(`3D Room Share Link: ${payload.designUrl}`);
+  }
+  if (payload.studioSpec) {
+    const s = payload.studioSpec;
+    lines.push("", "3D STUDIO SPECIFICATION");
+    if (s.roomName) lines.push(`Room: ${s.roomName}`);
+    if (s.themeName) lines.push(`Direction / Theme: ${s.themeName}`);
+    if (s.mode) lines.push(`Mode: ${s.mode === "renter" ? "Renter" : "Owner"}`);
+    if (s.lightingLabel) lines.push(`Lighting: ${s.lightingLabel}`);
+    if (typeof s.choiceCount === "number") lines.push(`Configured Choices: ${s.choiceCount}`);
+    if (s.preferences && s.preferences.length > 0) {
+      lines.push(`Preferences: ${s.preferences.join(", ")}`);
+    }
+    if (s.highlights && s.highlights.length > 0) {
+      lines.push("Key Finishes & Furniture:");
+      for (const h of s.highlights) {
+        lines.push(`  - ${h.label}: ${h.value}${h.swatchHex ? ` (${h.swatchHex})` : ""}`);
+      }
+    }
+    if (s.studioNotes) {
+      lines.push(`Studio Notes: ${s.studioNotes}`);
+    }
+  }
+  if (payload.roomBrief) {
+    const rb = payload.roomBrief;
+    lines.push(
+      "",
+      `ARCHITECTURAL BRIEF (${rb.source === "ai" ? "AI Room Brief" : "Studio Spec"})`,
+      `Headline: ${rb.headline}`,
+    );
+    if (rb.dimsLabel) lines.push(`Dimensions: ${rb.dimsLabel}`);
+    lines.push("", rb.narrative);
+    if (rb.teamHighlights && rb.teamHighlights.length > 0) {
+      lines.push("", "Team Highlights:");
+      for (const item of rb.teamHighlights) {
+        lines.push(`  • ${item}`);
+      }
+    }
+  }
+  if (payload.customArtwork) {
+    lines.push(
+      "",
+      `Custom Artwork Attached: ${payload.customArtwork.label}${
+        payload.customArtwork.src.startsWith("data:") ? " (embedded image)" : ` (${payload.customArtwork.src})`
+      }`,
+    );
+  }
+  lines.push("", "CLIENT MESSAGE", payload.message, "");
+  return lines.join("\n");
+}
+
 /**
  * Dispatches consultation emails to the Auréve Studio business owner inbox via direct SMTP
  * (just paste email + app password in `.env.local`) or Resend API fallback.
- * Includes full contact details, architectural room brief, and inline captured 3D views.
+ * Includes full contact details, architectural room brief, structured finishes table,
+ * inline captured 3D views + uploaded artwork, and a downloadable plain-text dossier attachment.
  */
 export async function sendConsultationEmail(
   payload: ConsultationEmailPayload,
@@ -269,15 +410,24 @@ export async function sendConsultationEmail(
   const ownerReplyTo =
     (process.env.CONTACT_OWNER_REPLY_TO ?? ownerToEmail).trim();
 
-  const attachments = (payload.previewImages ?? [])
-    .slice(0, 4)
+  const imageInputs: ConsultationEmailPreviewImage[] = [...(payload.previewImages ?? []).slice(0, 5)];
+  if (payload.customArtwork && payload.customArtwork.src.startsWith("data:")) {
+    imageInputs.push({
+      label: payload.customArtwork.label || "Client Uploaded Artwork",
+      dataUrl: payload.customArtwork.src,
+    });
+  }
+
+  const imageAttachments = imageInputs
+    .slice(0, 6)
     .map(parseDataUrlAttachment)
     .filter((a): a is NonNullable<typeof a> => a !== null);
 
   const html = buildOwnerEmailHtml(
     payload,
-    attachments.map((a) => ({ cid: a.cid, label: a.label })),
+    imageAttachments.map((a) => ({ cid: a.cid, label: a.label })),
   );
+  const plainDossier = buildPlainTextDossier(payload);
 
   // 1. Direct SMTP path (Gmail App Password / Studio SMTP — paste email + password)
   if (smtpConfig && ownerToEmail && fromAddress) {
@@ -289,24 +439,20 @@ export async function sendConsultationEmail(
         replyTo: `${payload.name} <${payload.email}>`,
         subject: `Auréve Consultation Request — ${payload.name}${payload.roomBrief?.headline ? ` (${payload.roomBrief.headline})` : ""}`,
         html,
-        text: [
-          `New Auréve Studio Consultation Request (${payload.enquiryId})`,
-          `Name: ${payload.name}`,
-          `Email: ${payload.email}`,
-          `Phone: ${payload.phone ?? "Not provided"}`,
-          `City: ${payload.city ?? "Not stated"}`,
-          payload.designUrl ? `Design URL: ${payload.designUrl}` : null,
-          "",
-          payload.message,
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        attachments: attachments.map((att) => ({
-          filename: att.filename,
-          content: att.content,
-          contentType: att.contentType,
-          cid: att.cid,
-        })),
+        text: plainDossier,
+        attachments: [
+          ...imageAttachments.map((att) => ({
+            filename: att.filename,
+            content: att.content,
+            contentType: att.contentType,
+            cid: att.cid,
+          })),
+          {
+            filename: `aureve-studio-brief-${payload.enquiryId}.txt`,
+            content: Buffer.from(plainDossier, "utf-8"),
+            contentType: "text/plain; charset=utf-8",
+          },
+        ],
       });
 
       // Send a warm acknowledgement copy to the visitor with the business owner's Reply-To

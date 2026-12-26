@@ -63,7 +63,9 @@ export async function POST(request: Request) {
     message: enquiry.message,
     designUrl,
     roomBrief: parsed.data.roomBrief,
+    studioSpec: parsed.data.studioSpec,
     previewImages: parsed.data.previewImages,
+    customArtwork: parsed.data.customArtwork,
   });
   updateEnquiryEmailStatus(enquiry.id, emailStatus);
 
