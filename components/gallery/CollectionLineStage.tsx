@@ -209,23 +209,23 @@ export function CollectionLineStage({
       const descBottom = descRef.current?.getBoundingClientRect().bottom ?? 265;
       const headerBottom = controlsBottom ?? descBottom;
       const isMobile = vw < 640;
-      const sag = isMobile ? Math.round(vh * 0.04) : Math.min(72, Math.round(vh * 0.066));
+      const sag = isMobile ? Math.round(vh * 0.036) : Math.min(62, Math.round(vh * 0.056));
       const lineCenterY = Math.max(
-        Math.round(headerBottom + (isMobile ? 22 : 56)),
-        isMobile ? 220 : 320,
+        Math.round(headerBottom + (isMobile ? 22 : 42)),
+        isMobile ? 210 : 258,
       );
 
       let sheetW: number;
       let sheetH: number;
       if (isMobile) {
-        sheetW = clamp(Math.round(vw * 0.64), 210, 270);
-        const maxMobileH = Math.max(210, Math.min(Math.round(vh * 0.42), vh - lineCenterY - 126));
-        sheetH = clamp(Math.round(sheetW / 0.8), 210, maxMobileH);
+        sheetW = clamp(Math.round(vw * 0.62), 200, 256);
+        const maxMobileH = Math.max(200, Math.min(Math.round(vh * 0.4), vh - lineCenterY - 142));
+        sheetH = clamp(Math.round(sheetW / 0.8), 200, maxMobileH);
       } else {
-        // Match R3 portrait print proportions (~0.80 aspect) while clearing bottom HUD cleanly
+        // Match R3 portrait print proportions (~0.80 aspect) with generous clearance above bottom caption HUD
         const aspect = 0.8;
-        const maxAvailableH = Math.max(260, vh - lineCenterY - 118);
-        sheetH = clamp(Math.round(Math.min(vh * 0.435, maxAvailableH)), 260, 470);
+        const maxAvailableH = Math.max(240, vh - lineCenterY - 154);
+        sheetH = clamp(Math.round(Math.min(vh * 0.415, maxAvailableH)), 240, 420);
         sheetW = Math.round(sheetH * aspect);
       }
 
@@ -513,18 +513,26 @@ export function CollectionLineStage({
       aria-modal="true"
       aria-label={isSwitcher ? "Switch 3D space" : `${theme.name} collection`}
       data-lenis-prevent
-      className={`fixed inset-0 ${isSwitcher ? "z-[55]" : "z-30"} overflow-hidden pt-[74px] transition-colors duration-300 sm:pt-[88px] ${
+      className={`fixed inset-0 ${isSwitcher ? "z-[55] pt-4 sm:pt-6" : "z-30 pt-[74px] sm:pt-[88px]"} overflow-hidden transition-colors duration-300 ${
         isDark
           ? "bg-[var(--burgundy-950)] text-[var(--ivory-50)]"
           : "bg-[#F6F2EA] text-[#2A0C16]"
       }`}
     >
-      {/* Unified Single-Source Top Row: Return / Close + Wall Art Gallery link + ViewToggle */}
-      <div className="relative z-30 mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 pt-1 sm:justify-center sm:px-6 sm:pt-3">
+      {/* Single Clean Architectural Top Chrome Row */}
+      <div
+        className={`relative z-30 mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 pb-3 sm:px-8 ${
+          isSwitcher
+            ? isDark
+              ? "border-b border-[var(--gold-400)]/14"
+              : "border-b border-[#2A0C16]/10"
+            : ""
+        }`}
+      >
         <button
           type="button"
           onClick={onBack}
-          className={`font-micro inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-[10.5px] tracking-[0.16em] uppercase transition-colors sm:min-h-0 sm:text-[12px] sm:tracking-[0.18em] ${
+          className={`font-micro inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-[10.5px] tracking-[0.16em] uppercase transition-colors sm:text-[11px] sm:tracking-[0.18em] ${
             isDark
               ? "text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
               : "text-[#7A5E35] hover:text-[#2A0C16]"
@@ -534,33 +542,31 @@ export function CollectionLineStage({
           <span>{isSwitcher ? "RETURN TO ROOM" : "ALL COLLECTIONS"}</span>
         </button>
 
-        <div className="flex items-center gap-2 sm:pointer-events-none sm:fixed sm:inset-x-0 sm:top-[92px] sm:z-30 sm:flex sm:justify-end sm:px-12">
+        <div className="flex items-center gap-3 sm:gap-4">
           {isSwitcher ? (
             <Link
               href="/gallery"
               onClick={onBack}
-              className={`font-micro pointer-events-auto hidden items-center gap-1 border-b pb-0.5 text-[10.5px] tracking-[0.14em] uppercase transition-colors md:inline-flex ${
+              className={`font-micro hidden items-center gap-1 border-b pb-0.5 text-[10px] tracking-[0.16em] uppercase transition-colors md:inline-flex ${
                 isDark
-                  ? "border-[var(--gold-400)]/45 text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
-                  : "border-[#2A0C16]/30 text-[#2A0C16]/80 hover:border-[#4A0E1E] hover:text-[#4A0E1E]"
+                  ? "border-[var(--gold-400)]/35 text-[var(--gold-300)]/85 hover:border-[var(--gold-300)] hover:text-[var(--ivory-50)]"
+                  : "border-[#2A0C16]/25 text-[#2A0C16]/75 hover:border-[#4A0E1E] hover:text-[#4A0E1E]"
               }`}
             >
               <span>Wall Art Gallery</span>
               <span aria-hidden="true">↗</span>
             </Link>
           ) : null}
-          <div className="sm:pointer-events-auto">
-            <ViewToggle view={view} onChange={setView} surface={isDark ? "dark" : "light"} />
-          </div>
+          <ViewToggle view={view} onChange={setView} surface={isDark ? "dark" : "light"} />
           {isSwitcher ? (
             <button
               type="button"
               onClick={onBack}
               aria-label="Close room switcher"
-              className={`pointer-events-auto inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-base leading-none transition-colors ${
+              className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-base leading-none transition-colors ${
                 isDark
-                  ? "border-[var(--gold-400)]/35 text-[var(--ivory-50)] hover:bg-[var(--burgundy-800)]"
-                  : "border-[#2A0C16]/25 text-[#2A0C16] hover:bg-[#EAE1D3]"
+                  ? "border-[var(--gold-400)]/30 text-[var(--ivory-50)]/85 hover:border-[var(--gold-400)] hover:bg-[var(--burgundy-800)] hover:text-[var(--ivory-50)]"
+                  : "border-[#2A0C16]/20 text-[#2A0C16] hover:bg-[#EAE1D3]"
               }`}
             >
               ×
@@ -569,13 +575,19 @@ export function CollectionLineStage({
         </div>
       </div>
 
-      {/* Collection Switcher Rail (studio-switcher mode lets visitors hop across all collections seamlessly) */}
+      {/* Minimalist Unclipped Collection Tab Strip with Soft Edge Fade (never clips left/right labels) */}
       {isSwitcher && allThemes && allThemes.length > 1 ? (
-        <div className="relative z-30 mx-auto mt-2 max-w-[1080px] px-4 sm:px-6">
+        <div className="relative z-30 mx-auto mt-2.5 max-w-[1160px] px-4 sm:px-8">
           <div
             role="tablist"
             aria-label="Browse room collections"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:justify-center"
+            style={{
+              WebkitMaskImage:
+                "linear-gradient(to right, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%)",
+              maskImage:
+                "linear-gradient(to right, transparent 0%, black 24px, black calc(100% - 24px), transparent 100%)",
+            }}
+            className="no-scrollbar flex items-center justify-start gap-5 overflow-x-auto px-6 py-1"
           >
             {allThemes.map((item) => {
               const active = item.id === theme.id;
@@ -594,17 +606,25 @@ export function CollectionLineStage({
                     simRef.current.v = 0;
                     nudgeSheets();
                   }}
-                  className={`font-micro shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-3 py-1 text-[10px] tracking-[0.12em] uppercase transition-colors ${
+                  className={`font-micro relative shrink-0 cursor-pointer whitespace-nowrap pb-1.5 text-[10px] tracking-[0.16em] uppercase transition-colors ${
                     active
                       ? isDark
-                        ? "border-[var(--gold-400)] bg-[var(--gold-400)] text-[var(--burgundy-950)]"
-                        : "border-[#2A0C16] bg-[#2A0C16] text-[#FAF9F6]"
+                        ? "text-[var(--gold-300)]"
+                        : "text-[#2A0C16]"
                       : isDark
-                        ? "border-[var(--gold-400)]/22 text-[var(--ivory-50)]/72 hover:border-[var(--gold-400)]/55 hover:text-[var(--ivory-50)]"
-                        : "border-[#2A0C16]/16 text-[#2A0C16]/72 hover:border-[#2A0C16]/45 hover:text-[#2A0C16]"
+                        ? "text-[var(--ivory-50)]/48 hover:text-[var(--ivory-50)]/85"
+                        : "text-[#2A0C16]/48 hover:text-[#2A0C16]/85"
                   }`}
                 >
                   {item.name.replace("Personalised Lifestyle: ", "")}
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 bottom-0 h-[1.5px] ${
+                        isDark ? "bg-[var(--gold-400)]" : "bg-[#2A0C16]"
+                      }`}
+                    />
+                  ) : null}
                 </button>
               );
             })}
@@ -612,10 +632,10 @@ export function CollectionLineStage({
         </div>
       ) : null}
 
-      {/* Centered Collection Header: Calm Title, 1-line Description & Sleek Action Pill Bar */}
-      <div className="relative z-20 mx-auto flex max-w-[960px] flex-col items-center px-4 pt-1.5 text-center sm:px-6 sm:pt-1.5">
+      {/* Centered Collection Header: Clean Title, Quiet 1-Line Subtitle & Minimal Utility Strip */}
+      <div className="relative z-20 mx-auto flex max-w-[920px] flex-col items-center px-4 pt-2 text-center sm:px-6 sm:pt-3">
         <h2
-          className={`font-display text-[clamp(1.38rem,5.4vw,1.95rem)] uppercase leading-[1.04] tracking-[0.02em] sm:text-[clamp(1.85rem,2.9vw,2.85rem)] min-[900px]:whitespace-nowrap ${
+          className={`font-display text-[clamp(1.38rem,5.2vw,1.9rem)] uppercase leading-[1.04] tracking-[0.02em] sm:text-[clamp(1.75rem,2.6vw,2.55rem)] min-[900px]:whitespace-nowrap ${
             isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
           }`}
         >
@@ -624,8 +644,8 @@ export function CollectionLineStage({
 
         <p
           ref={descRef}
-          className={`mt-1 max-w-[640px] text-[12px] leading-relaxed sm:mt-1.5 sm:text-[13.5px] ${
-            isDark ? "text-[var(--ivory-50)]/72" : "text-[#2A0C16]/72"
+          className={`mt-1 max-w-[600px] text-[12px] leading-relaxed sm:mt-1.5 sm:text-[13px] ${
+            isDark ? "text-[var(--ivory-50)]/64" : "text-[#2A0C16]/68"
           }`}
         >
           <span className={expanded ? "" : "line-clamp-1 sm:inline"}>{theme.tagline}</span>{" "}
@@ -635,24 +655,24 @@ export function CollectionLineStage({
             onClick={() => setExpanded((v) => !v)}
             className={`text-[11px] underline underline-offset-4 sm:ml-1.5 sm:text-inherit ${
               isDark
-                ? "decoration-[var(--gold-400)] hover:text-[var(--gold-300)]"
+                ? "decoration-[var(--gold-400)]/60 hover:text-[var(--gold-300)]"
                 : "decoration-[#B88B44] hover:text-[#7A5E35]"
             }`}
           >
-            {expanded ? "Read less" : "Read more +"}
+            {expanded ? "Less" : "More +"}
           </button>
         </p>
 
-        {/* Single-Row Sleek Action Pill Bar: Curated | Shuffle | Upload */}
+        {/* Quiet Hairline Utility Strip: Curated | Shuffle | Upload */}
         <div
           ref={controlsRef}
-          className="mt-2 flex flex-col items-center gap-1.5 sm:mt-3"
+          className="mt-2.5 flex flex-col items-center gap-1.5 sm:mt-3"
         >
           <div
-            className={`glass-surface inline-flex max-w-full flex-nowrap items-center justify-center gap-1 rounded-full border p-1 backdrop-blur-md sm:gap-1.5 sm:px-2 sm:py-1.5 ${
+            className={`inline-flex max-w-full flex-nowrap items-center justify-center gap-1 rounded-full border px-1.5 py-0.5 sm:gap-1.5 sm:px-2 sm:py-1 ${
               isDark
-                ? "border-[color-mix(in_srgb,var(--gold-400)_30%,transparent)] bg-[rgb(24_3_9_/_0.58)] shadow-[0_8px_22px_rgba(0,0,0,0.28)]"
-                : "border-[#C8B8A2] bg-white/88 shadow-[0_8px_22px_rgba(42,12,22,0.08)]"
+                ? "border-[var(--gold-400)]/20 bg-[rgb(24_3_9_/_0.35)]"
+                : "border-[#D6C9B6] bg-white/65"
             }`}
           >
             <div
@@ -1205,44 +1225,56 @@ export function CollectionLineStage({
         </div>
       )}
 
-      {/* T7 + T8 Bottom-Left Active Sheet Title, Subtitle, Mode & SWAY Meter (NO bottom back link) */}
-      <div className="pointer-events-none fixed bottom-4 left-4 z-30 max-w-[calc(100vw-116px)] sm:bottom-[max(20px,5.5vh)] sm:left-[40px] sm:max-w-md">
+      {/* Subtle bottom vignette corridor so bottom caption & counter never clash with hanging frames */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-x-0 bottom-0 z-20 h-32 ${
+          isDark
+            ? "bg-gradient-to-t from-[var(--burgundy-950)] via-[var(--burgundy-950)]/72 to-transparent"
+            : "bg-gradient-to-t from-[#F6F2EA] via-[#F6F2EA]/72 to-transparent"
+        }`}
+      />
+
+      {/* T7 + T8 Bottom-Left Active Sheet Title, Subtitle, Mode & SWAY Meter */}
+      <div className="pointer-events-none fixed bottom-4 left-4 z-30 max-w-[calc(100vw-116px)] sm:bottom-6 sm:left-10 sm:max-w-md">
         <div key={activeLook.id} className="transition-all duration-250">
+          <div className="flex flex-wrap items-baseline gap-2.5">
+            <p
+              className={`font-display truncate text-[clamp(1.25rem,4.6vw,1.6rem)] leading-[1.06] sm:text-[clamp(1.5rem,2.1vw,2rem)] ${
+                isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
+              }`}
+            >
+              {activeLook.label}
+            </p>
+            <span
+              className={`font-micro text-[10px] tracking-[0.18em] uppercase ${
+                isDark ? "text-[var(--gold-300)]" : "text-[#7A5E35]"
+              }`}
+            >
+              · {activeLook.mode === "renter" ? "RENT" : "OWN"}
+            </span>
+          </div>
           <p
-            className={`font-display truncate text-[clamp(1.25rem,5vw,1.65rem)] leading-[1.06] sm:text-[clamp(1.55rem,2.35vw,2.2rem)] ${
-              isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
-            }`}
-          >
-            {activeLook.label}
-          </p>
-          <p
-            className={`mt-1 line-clamp-1 text-[12px] leading-snug sm:line-clamp-none sm:text-[13px] ${
-              isDark ? "text-[var(--ivory-50)]/75" : "text-[#2A0C16]/72"
+            className={`mt-0.5 line-clamp-1 text-[12px] leading-snug sm:text-[13px] ${
+              isDark ? "text-[var(--ivory-50)]/68" : "text-[#2A0C16]/68"
             }`}
           >
             {activeLook.subtitle}
           </p>
-          <p
-            className={`font-micro mt-1 text-[11px] tracking-[0.16em] uppercase sm:text-[12px] ${
-              isDark ? "text-[var(--gold-300)]" : "text-[#7A5E35]"
-            }`}
-          >
-            — {activeLook.mode === "renter" ? "RENT" : "OWN"}
-          </p>
         </div>
 
-        {/* SWAY Meter (88x2px track, label 12px mono) */}
-        <div className="mt-2.5 flex items-center gap-3 sm:mt-3.5">
+        {/* SWAY Meter (compact 72px track) */}
+        <div className="mt-2 flex items-center gap-2.5">
           <span
-            className={`font-mono text-[11px] tracking-[0.16em] uppercase sm:text-[12px] ${
-              isDark ? "text-[var(--ivory-50)]/65" : "text-[#2A0C16]/65"
+            className={`font-mono text-[10px] tracking-[0.18em] uppercase ${
+              isDark ? "text-[var(--ivory-50)]/52" : "text-[#2A0C16]/55"
             }`}
           >
             SWAY
           </span>
           <div
-            className={`h-[2px] w-[72px] overflow-hidden sm:w-[88px] ${
-              isDark ? "bg-[rgb(250_247_242_/_0.22)]" : "bg-[#D8CEBE]"
+            className={`h-[1.5px] w-[72px] overflow-hidden ${
+              isDark ? "bg-[rgb(250_247_242_/_0.2)]" : "bg-[#D8CEBE]"
             }`}
           >
             <div
@@ -1257,8 +1289,8 @@ export function CollectionLineStage({
         </div>
       </div>
 
-      {/* T7 Bottom-Right Counter + Hint (hint hidden on < sm so 360px/390px never collide with bottom-left readout) */}
-      <div className="pointer-events-none fixed right-4 bottom-4 z-30 flex flex-col items-end gap-1.5 sm:right-[30px] sm:bottom-[max(20px,3.8vh)]">
+      {/* T7 Bottom-Right Counter + Hint */}
+      <div className="pointer-events-none fixed right-4 bottom-4 z-30 flex flex-col items-end gap-1 sm:right-10 sm:bottom-6">
         <div
           className={`flex items-center gap-2 font-mono text-[11px] tabular-nums sm:gap-2.5 sm:text-[12px] ${
             isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
