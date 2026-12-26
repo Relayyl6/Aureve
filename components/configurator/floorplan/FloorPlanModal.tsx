@@ -8,6 +8,7 @@ import {
   Compass,
   DoorOpen,
   Layers,
+  Loader2,
   Maximize2,
   Minus,
   Pencil,
@@ -508,6 +509,36 @@ export function FloorPlanModal({
   const [selectedOpeningId, setSelectedOpeningId] = useState<string | null>(
     doc.room.openings[0]?.id ?? null,
   );
+  const [busyBtn, setBusyBtn] = useState<string | null>(null);
+  const [doneBtn, setDoneBtn] = useState<string | null>(null);
+  const btnTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of btnTimersRef.current) window.clearTimeout(id);
+      btnTimersRef.current = [];
+    };
+  }, []);
+
+  const runBtn = (key: string, fn: () => void, holdMs = 170) => {
+    if (busyBtn !== null) return;
+    setBusyBtn(key);
+    setDoneBtn(null);
+    window.requestAnimationFrame(() => {
+      fn();
+      const t1 = window.setTimeout(() => {
+        btnTimersRef.current = btnTimersRef.current.filter((id) => id !== t1);
+        setBusyBtn(null);
+        setDoneBtn(key);
+        const t2 = window.setTimeout(() => {
+          btnTimersRef.current = btnTimersRef.current.filter((id) => id !== t2);
+          setDoneBtn((curr) => (curr === key ? null : curr));
+        }, 700);
+        btnTimersRef.current.push(t2);
+      }, holdMs);
+      btnTimersRef.current.push(t1);
+    });
+  };
 
   // Clear pending text drafts whenever active room or unit switches
   useEffect(() => {
@@ -825,9 +856,10 @@ export function FloorPlanModal({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    disabled={readOnly}
-                    onClick={() => onSelectHouseType(ht.id)}
-                    className={`flex min-h-[44px] min-w-[146px] shrink-0 flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all disabled:opacity-50 lg:min-w-0 ${
+                    disabled={readOnly || busyBtn !== null}
+                    aria-busy={busyBtn === `ht-${ht.id}`}
+                    onClick={() => runBtn(`ht-${ht.id}`, () => onSelectHouseType(ht.id), 220)}
+                    className={`flex min-h-[44px] min-w-[146px] shrink-0 flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all disabled:opacity-60 lg:min-w-0 ${
                       active ? cardActiveClass : cardIdleClass
                     }`}
                   >
@@ -835,7 +867,9 @@ export function FloorPlanModal({
                       <span className={`text-xs font-semibold ${glass.heading}`}>
                         {ht.shortName}
                       </span>
-                      {active ? (
+                      {busyBtn === `ht-${ht.id}` ? (
+                        <Loader2 size={12} className={`shrink-0 animate-spin ${glass.badge}`} aria-hidden="true" />
+                      ) : active ? (
                         <span
                           className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
                             isDark
@@ -896,14 +930,18 @@ export function FloorPlanModal({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    disabled={readOnly}
-                    onClick={() => handleApplyTemplate(tpl.id)}
-                    className={`flex min-h-[44px] flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all disabled:opacity-50 ${
+                    disabled={readOnly || busyBtn !== null}
+                    aria-busy={busyBtn === `tpl-${tpl.id}`}
+                    onClick={() => runBtn(`tpl-${tpl.id}`, () => handleApplyTemplate(tpl.id), 220)}
+                    className={`flex min-h-[44px] flex-col justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all disabled:opacity-60 ${
                       active ? cardActiveClass : cardIdleClass
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-semibold ${glass.heading}`}>
+                      <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${glass.heading}`}>
+                        {busyBtn === `tpl-${tpl.id}` ? (
+                          <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                        ) : null}
                         {tpl.style}
                       </span>
                       <span className={`text-[11px] tabular-nums ${glass.muted}`}>
@@ -945,25 +983,42 @@ export function FloorPlanModal({
                   <button
                     type="button"
                     aria-pressed={canvasMode === "blueprint"}
-                    onClick={() => setCanvasMode("blueprint")}
-                    className={`min-h-[30px] cursor-pointer rounded-full px-2.5 font-medium transition-colors ${
+                    aria-busy={busyBtn === "mode-bp"}
+                    disabled={busyBtn !== null}
+                    onClick={() => runBtn("mode-bp", () => setCanvasMode("blueprint"), 140)}
+                    className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-70 ${
                       canvasMode === "blueprint" ? glass.activePill : glass.inactivePill
                     }`}
                   >
-                    2D Blueprint
+                    {busyBtn === "mode-bp" ? (
+                      <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                    ) : null}
+                    <span>2D Blueprint</span>
                   </button>
                   <button
                     type="button"
                     aria-pressed={canvasMode === "draw"}
-                    onClick={() => {
-                      setInlineWallEdit(null);
-                      setCanvasMode("draw");
-                    }}
-                    className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors ${
+                    aria-busy={busyBtn === "mode-draw"}
+                    disabled={busyBtn !== null}
+                    onClick={() =>
+                      runBtn(
+                        "mode-draw",
+                        () => {
+                          setInlineWallEdit(null);
+                          setCanvasMode("draw");
+                        },
+                        140,
+                      )
+                    }
+                    className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-70 ${
                       canvasMode === "draw" ? glass.activePill : glass.inactivePill
                     }`}
                   >
-                    <Pencil size={11} aria-hidden="true" />
+                    {busyBtn === "mode-draw" ? (
+                      <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Pencil size={11} aria-hidden="true" />
+                    )}
                     <span>Draw Layout</span>
                   </button>
                 </div>
@@ -1004,13 +1059,18 @@ export function FloorPlanModal({
                       type="button"
                       role="tab"
                       aria-selected={isActive}
-                      onClick={() => onSelectRoom(room.id)}
-                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors md:min-h-[34px] ${
+                      aria-busy={busyBtn === `room-${room.id}`}
+                      disabled={busyBtn !== null}
+                      onClick={() => runBtn(`room-${room.id}`, () => onSelectRoom(room.id), 220)}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-70 md:min-h-[34px] ${
                         isActive
                           ? glass.activePill
                           : `${glass.divider} ${glass.inactivePill}`
                       }`}
                     >
+                      {busyBtn === `room-${room.id}` ? (
+                        <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                      ) : null}
                       <span>{room.label}</span>
                       <span className="opacity-70 tabular-nums">
                         {unit === "cm"
@@ -1384,17 +1444,19 @@ export function FloorPlanModal({
                       const isCm = raw.endsWith("cm");
                       const isM = !isCm && raw.endsWith("m");
                       const num = Number.parseFloat(raw.replace(/(cm|m)$/i, "").trim());
-                      if (Number.isFinite(num) && num > 0) {
-                        const metres = isCm
-                          ? num / 100
-                          : isM
-                            ? num
-                            : unit === "cm"
-                              ? num / 100
-                              : num;
-                        handleResizeDimension(inlineWallEdit.axis, metres);
-                      }
-                      setInlineWallEdit(null);
+                      runBtn("inline-set", () => {
+                        if (Number.isFinite(num) && num > 0) {
+                          const metres = isCm
+                            ? num / 100
+                            : isM
+                              ? num
+                              : unit === "cm"
+                                ? num / 100
+                                : num;
+                          handleResizeDimension(inlineWallEdit.axis, metres);
+                        }
+                        setInlineWallEdit(null);
+                      }, 180);
                     }}
                     className={`absolute top-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md ${
                       isDark
@@ -1420,10 +1482,16 @@ export function FloorPlanModal({
                     />
                     <button
                       type="submit"
-                      className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${glass.activePill}`}
+                      disabled={busyBtn === "inline-set"}
+                      aria-busy={busyBtn === "inline-set"}
+                      className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium disabled:opacity-65 ${glass.activePill}`}
                     >
-                      <Check size={11} aria-hidden="true" />
-                      Set
+                      {busyBtn === "inline-set" ? (
+                        <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check size={11} aria-hidden="true" />
+                      )}
+                      {busyBtn === "inline-set" ? "Setting…" : "Set"}
                     </button>
                     <button
                       type="button"
@@ -1789,16 +1857,22 @@ export function FloorPlanModal({
                             type="button"
                             disabled={
                               readOnly ||
+                              busyBtn !== null ||
                               selectedOpeningEntry.opening.offsetM <=
                                 -selectedOpeningEntry.maxOffsetM + 0.001
                             }
+                            aria-busy={busyBtn === "op-l10"}
                             onClick={() =>
-                              handleNudgeOpening(selectedOpeningEntry.opening.id, -0.1)
+                              runBtn("op-l10", () => handleNudgeOpening(selectedOpeningEntry.opening.id, -0.1), 100)
                             }
                             aria-label={`Move ${selectedOpeningEntry.label} left by 10 cm`}
                             className={`inline-flex min-h-[44px] items-center justify-center gap-0.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-35 md:min-h-[36px] ${glass.divider} ${glass.inactivePill}`}
                           >
-                            <ChevronLeft size={13} aria-hidden="true" />
+                            {busyBtn === "op-l10" ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <ChevronLeft size={13} aria-hidden="true" />
+                            )}
                             <span>10 cm</span>
                           </button>
 
@@ -1806,16 +1880,22 @@ export function FloorPlanModal({
                             type="button"
                             disabled={
                               readOnly ||
+                              busyBtn !== null ||
                               selectedOpeningEntry.opening.offsetM <=
                                 -selectedOpeningEntry.maxOffsetM + 0.001
                             }
+                            aria-busy={busyBtn === "op-l1"}
                             onClick={() =>
-                              handleNudgeOpening(selectedOpeningEntry.opening.id, -0.01)
+                              runBtn("op-l1", () => handleNudgeOpening(selectedOpeningEntry.opening.id, -0.01), 100)
                             }
                             aria-label={`Move ${selectedOpeningEntry.label} left by 1 cm`}
                             className={`inline-flex min-h-[44px] items-center justify-center gap-0.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-35 md:min-h-[36px] ${glass.divider} ${glass.inactivePill}`}
                           >
-                            <ChevronLeft size={13} aria-hidden="true" />
+                            {busyBtn === "op-l1" ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <ChevronLeft size={13} aria-hidden="true" />
+                            )}
                             <span>1 cm</span>
                           </button>
 
@@ -1823,15 +1903,23 @@ export function FloorPlanModal({
                             type="button"
                             disabled={
                               readOnly ||
+                              busyBtn !== null ||
                               Math.abs(selectedOpeningEntry.opening.offsetM) < 0.005
                             }
+                            aria-busy={busyBtn === "op-center"}
                             onClick={() =>
-                              handleCenterOpening(selectedOpeningEntry.opening.id)
+                              runBtn("op-center", () => handleCenterOpening(selectedOpeningEntry.opening.id), 140)
                             }
                             aria-label={`Center ${selectedOpeningEntry.label} on wall`}
                             className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border text-xs font-medium transition-colors disabled:opacity-35 md:min-h-[36px] ${glass.divider} ${glass.inactivePill}`}
                           >
-                            <RotateCcw size={12} aria-hidden="true" />
+                            {busyBtn === "op-center" ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : doneBtn === "op-center" ? (
+                              <Check size={12} aria-hidden="true" />
+                            ) : (
+                              <RotateCcw size={12} aria-hidden="true" />
+                            )}
                             <span className="hidden sm:inline">Center</span>
                           </button>
 
@@ -1839,34 +1927,46 @@ export function FloorPlanModal({
                             type="button"
                             disabled={
                               readOnly ||
+                              busyBtn !== null ||
                               selectedOpeningEntry.opening.offsetM >=
                                 selectedOpeningEntry.maxOffsetM - 0.001
                             }
+                            aria-busy={busyBtn === "op-r1"}
                             onClick={() =>
-                              handleNudgeOpening(selectedOpeningEntry.opening.id, 0.01)
+                              runBtn("op-r1", () => handleNudgeOpening(selectedOpeningEntry.opening.id, 0.01), 100)
                             }
                             aria-label={`Move ${selectedOpeningEntry.label} right by 1 cm`}
                             className={`inline-flex min-h-[44px] items-center justify-center gap-0.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-35 md:min-h-[36px] ${glass.divider} ${glass.inactivePill}`}
                           >
                             <span>1 cm</span>
-                            <ChevronRight size={13} aria-hidden="true" />
+                            {busyBtn === "op-r1" ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={13} aria-hidden="true" />
+                            )}
                           </button>
 
                           <button
                             type="button"
                             disabled={
                               readOnly ||
+                              busyBtn !== null ||
                               selectedOpeningEntry.opening.offsetM >=
                                 selectedOpeningEntry.maxOffsetM - 0.001
                             }
+                            aria-busy={busyBtn === "op-r10"}
                             onClick={() =>
-                              handleNudgeOpening(selectedOpeningEntry.opening.id, 0.1)
+                              runBtn("op-r10", () => handleNudgeOpening(selectedOpeningEntry.opening.id, 0.1), 100)
                             }
                             aria-label={`Move ${selectedOpeningEntry.label} right by 10 cm`}
                             className={`inline-flex min-h-[44px] items-center justify-center gap-0.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-35 md:min-h-[36px] ${glass.divider} ${glass.inactivePill}`}
                           >
                             <span>10 cm</span>
-                            <ChevronRight size={13} aria-hidden="true" />
+                            {busyBtn === "op-r10" ? (
+                              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={13} aria-hidden="true" />
+                            )}
                           </button>
                         </div>
                       </div>
@@ -1911,10 +2011,19 @@ export function FloorPlanModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="min-h-[44px] w-full shrink-0 rounded-full bg-[var(--burgundy-800)] px-6 text-xs font-medium text-[var(--ivory-50)] transition-colors hover:bg-[var(--burgundy-700)] sm:w-auto"
+            disabled={busyBtn === "return-3d"}
+            aria-busy={busyBtn === "return-3d"}
+            onClick={() => runBtn("return-3d", () => onClose(), 180)}
+            className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 rounded-full bg-[var(--burgundy-800)] px-6 text-xs font-medium text-[var(--ivory-50)] transition-colors hover:bg-[var(--burgundy-700)] disabled:opacity-75 sm:w-auto"
           >
-            Return to 3D Room
+            {busyBtn === "return-3d" ? (
+              <>
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                <span>Returning to 3D…</span>
+              </>
+            ) : (
+              <span>Return to 3D Room</span>
+            )}
           </button>
         </footer>
       </div>

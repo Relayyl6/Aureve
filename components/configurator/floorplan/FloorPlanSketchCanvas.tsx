@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Check, Pencil, RotateCcw, Sparkles, Square, Trash2, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Loader2, Pencil, Sparkles, Square, Trash2, Undo2 } from "lucide-react";
 import { getStudioGlass } from "@/components/configurator/studio/studioGlass";
 import {
   readCustomFloorPlanSketch,
@@ -97,8 +97,8 @@ function computeBounds(points: DrawnWallPoint[]) {
     maxX,
     minY,
     maxY,
-    widthM: roundCm(Math.max(0.5, maxX - minX)),
-    depthM: roundCm(Math.max(0.5, maxY - minY)),
+    widthM: roundCm(Math.max(0, maxX - minX)),
+    depthM: roundCm(Math.max(0, maxY - minY)),
   };
 }
 
@@ -305,7 +305,46 @@ export function FloorPlanSketchCanvas({
   const [editingWallIdx, setEditingWallIdx] = useState<number | null>(null);
   const [wallDraft, setWallDraft] = useState<string>("");
   const [hoverPoint, setHoverPoint] = useState<DrawnWallPoint | null>(null);
+  const [snapCloseActive, setSnapCloseActive] = useState<boolean>(false);
   const [builtNotice, setBuiltNotice] = useState<string | null>(null);
+  const [buildState, setBuildState] = useState<"idle" | "building" | "done">("idle");
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [doneAction, setDoneAction] = useState<string | null>(null);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of timersRef.current) window.clearTimeout(id);
+      timersRef.current = [];
+    };
+  }, []);
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+  }, []);
+
+  const runAction = useCallback(
+    (key: string, fn: () => void, holdMs = 170) => {
+      if (readOnly || busyAction !== null || buildState === "building") return;
+      setBusyAction(key);
+      setDoneAction(null);
+      window.requestAnimationFrame(() => {
+        fn();
+        scheduleTimer(() => {
+          setBusyAction(null);
+          setDoneAction(key);
+          scheduleTimer(() => {
+            setDoneAction((curr) => (curr === key ? null : curr));
+          }, 900);
+        }, holdMs);
+      });
+    },
+    [buildState, busyAction, readOnly, scheduleTimer],
+  );
 
   const bounds = useMemo(() => computeBounds(points), [points]);
   const walls = useMemo(() => computeWalls(points, isClosed), [points, isClosed]);
@@ -317,14 +356,58 @@ export function FloorPlanSketchCanvas({
   const clientToMetres = useCallback((clientX: number, clientY: number): DrawnWallPoint => {
     const svg = svgRef.current;
     if (!svg) return { xM: 2, yM: 2 };
-    const rect = svg.getBoundingClientRect();
-    const sx = ((clientX - rect.left) / Math.max(1, rect.width)) * CANVAS_W;
-    const sy = ((clientY - rect.top) / Math.max(1, rect.height)) * CANVAS_H;
+    let sx = 0;
+    let sy = 0;
+    const ctm = svg.getScreenCTM();
+    if (ctm && typeof svg.createSVGPoint === "function") {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const svgPt = pt.matrixTransform(ctm.inverse());
+      sx = svgPt.x;
+      sy = svgPt.y;
+    } else {
+      const rect = svg.getBoundingClientRect();
+      sx = ((clientX - rect.left) / Math.max(1, rect.width)) * CANVAS_W;
+      sy = ((clientY - rect.top) / Math.max(1, rect.height)) * CANVAS_H;
+    }
     return {
-      xM: roundCm(clamp(snapGrid(sx / PX_PER_M), 0.5, CANVAS_W / PX_PER_M - 0.5)),
-      yM: roundCm(clamp(snapGrid(sy / PX_PER_M), 0.5, CANVAS_H / PX_PER_M - 0.5)),
+      xM: roundCm(clamp(snapGrid(sx / PX_PER_M), 0.25, CANVAS_W / PX_PER_M - 0.25)),
+      yM: roundCm(clamp(snapGrid(sy / PX_PER_M), 0.25, CANVAS_H / PX_PER_M - 0.25)),
     };
   }, []);
+
+  /**
+   * Applies magnetic close-snap (when hovering near the first corner with >= 3 points)
+   * and subtle horizontal/vertical axis alignment to the previous or first corner.
+   */
+  const snapDrawingPoint = useCallback(
+    (raw: DrawnWallPoint): { point: DrawnWallPoint; closing: boolean } => {
+      if (points.length >= 3) {
+        const first = points[0]!;
+        if (Math.hypot(raw.xM - first.xM, raw.yM - first.yM) <= 0.55) {
+          return { point: { ...first }, closing: true };
+        }
+      }
+      let nextX = raw.xM;
+      let nextY = raw.yM;
+      const prev = points[points.length - 1];
+      if (prev) {
+        if (Math.abs(nextX - prev.xM) <= 0.2) nextX = prev.xM;
+        if (Math.abs(nextY - prev.yM) <= 0.2) nextY = prev.yM;
+      }
+      if (points.length >= 2) {
+        const first = points[0]!;
+        if (Math.abs(nextX - first.xM) <= 0.18) nextX = first.xM;
+        if (Math.abs(nextY - first.yM) <= 0.18) nextY = first.yM;
+      }
+      return {
+        point: { xM: roundCm(nextX), yM: roundCm(nextY) },
+        closing: false,
+      };
+    },
+    [points],
+  );
 
   const scaleLayoutToDimensions = (nextW: number, nextD: number) => {
     const safeW = roundCm(clamp(nextW, ROOM_WIDTH_MIN_M, ROOM_WIDTH_MAX_M));
@@ -398,70 +481,83 @@ export function FloorPlanSketchCanvas({
     setBuiltNotice(null);
   };
 
-  const handleCanvasClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (readOnly || draggingVertex !== null) return;
+  const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (readOnly || e.button !== 0 || draggingVertex !== null) return;
     if (isClosed) return;
-    const pt = clientToMetres(e.clientX, e.clientY);
+    const raw = clientToMetres(e.clientX, e.clientY);
+    const { point: pt, closing } = snapDrawingPoint(raw);
 
     // Close polygon cleanly if clicking near the first point (when >= 3 corners placed)
-    if (points.length >= 3) {
-      const first = points[0]!;
-      if (Math.hypot(pt.xM - first.xM, pt.yM - first.yM) <= 0.45) {
-        setIsClosed(true);
-        setHoverPoint(null);
-        return;
-      }
+    if (closing) {
+      setIsClosed(true);
+      setHoverPoint(null);
+      setSnapCloseActive(false);
+      return;
     }
 
     // Avoid duplicate consecutive corner
     const prevPt = points[points.length - 1];
-    if (prevPt && Math.hypot(pt.xM - prevPt.xM, pt.yM - prevPt.yM) < 0.25) return;
+    if (prevPt && Math.hypot(pt.xM - prevPt.xM, pt.yM - prevPt.yM) < 0.24) return;
 
     setPoints((prev) => [...prev, pt]);
+    setHoverPoint(pt);
+    setSnapCloseActive(false);
     setBuiltNotice(null);
   };
 
   const handleBuildAndApply = () => {
-    if (readOnly || points.length < 3) return;
-    const finalClosed = true;
-    setIsClosed(finalClosed);
-    const finalWalls = computeWalls(points, true);
-    const b = computeBounds(points);
-    const finalW = roundCm(clamp(b.widthM, ROOM_WIDTH_MIN_M, ROOM_WIDTH_MAX_M));
-    const finalD = roundCm(clamp(b.depthM, ROOM_DEPTH_MIN_M, ROOM_DEPTH_MAX_M));
-    const finalH = roundCm(clamp(heightM, ROOM_HEIGHT_MIN_M, ROOM_HEIGHT_MAX_M));
-    const finalArea = computePolygonAreaSqm(points) || roundCm(finalW * finalD);
+    if (readOnly || points.length < 3 || buildState === "building") return;
+    setBuildState("building");
+    setBuiltNotice(null);
+    window.requestAnimationFrame(() => {
+      scheduleTimer(() => {
+        const finalClosed = true;
+        setIsClosed(finalClosed);
+        const finalWalls = computeWalls(points, true);
+        const b = computeBounds(points);
+        const finalW = roundCm(clamp(b.widthM, ROOM_WIDTH_MIN_M, ROOM_WIDTH_MAX_M));
+        const finalD = roundCm(clamp(b.depthM, ROOM_DEPTH_MIN_M, ROOM_DEPTH_MAX_M));
+        const finalH = roundCm(clamp(heightM, ROOM_HEIGHT_MIN_M, ROOM_HEIGHT_MAX_M));
+        const finalArea = computePolygonAreaSqm(points) || roundCm(finalW * finalD);
 
-    const imageDataUrl = renderBlueprintPng(
-      points,
-      finalWalls,
-      roomLabel,
-      finalW,
-      finalD,
-      finalH,
-      finalArea,
-    );
+        const imageDataUrl = renderBlueprintPng(
+          points,
+          finalWalls,
+          roomLabel,
+          finalW,
+          finalD,
+          finalH,
+          finalArea,
+        );
 
-    const sketch: CustomFloorPlanSketch = {
-      roomLabel,
-      widthM: finalW,
-      depthM: finalD,
-      heightM: finalH,
-      areaSqm: finalArea,
-      points,
-      walls: finalWalls,
-      imageDataUrl,
-      updatedAt: new Date().toISOString(),
-    };
+        const sketch: CustomFloorPlanSketch = {
+          roomLabel,
+          widthM: finalW,
+          depthM: finalD,
+          heightM: finalH,
+          areaSqm: finalArea,
+          points,
+          walls: finalWalls,
+          imageDataUrl,
+          updatedAt: new Date().toISOString(),
+        };
 
-    saveCustomFloorPlanSketch(sketch);
-    onApplyTo3D({
-      widthM: finalW,
-      depthM: finalD,
-      heightM: finalH,
-      sketch,
+        saveCustomFloorPlanSketch(sketch);
+        onApplyTo3D({
+          widthM: finalW,
+          depthM: finalD,
+          heightM: finalH,
+          sketch,
+        });
+        setBuildState("done");
+        setBuiltNotice(
+          `Applied ${finalW.toFixed(2)} × ${finalD.toFixed(2)} m layout to 3D room & consultation brief`,
+        );
+        scheduleTimer(() => {
+          setBuildState((curr) => (curr === "done" ? "idle" : curr));
+        }, 2200);
+      }, 280);
     });
-    setBuiltNotice(`Applied ${finalW.toFixed(2)} × ${finalD.toFixed(2)} m layout to 3D room & consultation brief`);
   };
 
   const formatVal = (m: number) => (unit === "cm" ? `${Math.round(m * 100)} cm` : `${m.toFixed(2)} m`);
@@ -473,70 +569,127 @@ export function FloorPlanSketchCanvas({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={readOnly}
-            onClick={() => {
-              setPoints([]);
-              setIsClosed(false);
-              setEditingWallIdx(null);
-              setBuiltNotice(null);
-            }}
-            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+            disabled={readOnly || busyAction !== null || buildState === "building"}
+            aria-busy={busyAction === "freeform"}
+            onClick={() =>
+              runAction("freeform", () => {
+                setPoints([]);
+                setIsClosed(false);
+                setEditingWallIdx(null);
+                setHoverPoint(null);
+                setSnapCloseActive(false);
+                setBuiltNotice(null);
+              })
+            }
+            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${
               !isClosed ? glass.activePill : `${glass.divider} ${glass.inactivePill}`
             }`}
           >
-            <Pencil size={12} aria-hidden="true" />
-            <span>Draw Freeform</span>
+            {busyAction === "freeform" ? (
+              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Pencil size={12} aria-hidden="true" />
+            )}
+            <span>{busyAction === "freeform" ? "Ready…" : "Draw Freeform"}</span>
           </button>
           <button
             type="button"
-            disabled={readOnly}
-            onClick={() => {
-              setPoints(makeRectPoints(bounds.widthM || initialWidthM, bounds.depthM || initialDepthM));
-              setIsClosed(true);
-              setBuiltNotice(null);
-            }}
-            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${glass.divider} ${glass.inactivePill}`}
+            disabled={readOnly || busyAction !== null || buildState === "building"}
+            aria-busy={busyAction === "rect"}
+            onClick={() =>
+              runAction("rect", () => {
+                setPoints(
+                  makeRectPoints(
+                    Math.max(ROOM_WIDTH_MIN_M, bounds.widthM || initialWidthM),
+                    Math.max(ROOM_DEPTH_MIN_M, bounds.depthM || initialDepthM),
+                  ),
+                );
+                setIsClosed(true);
+                setHoverPoint(null);
+                setSnapCloseActive(false);
+                setBuiltNotice(null);
+              })
+            }
+            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${glass.divider} ${glass.inactivePill}`}
           >
-            <Square size={11} aria-hidden="true" />
+            {busyAction === "rect" ? (
+              <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+            ) : doneAction === "rect" ? (
+              <Check size={11} aria-hidden="true" />
+            ) : (
+              <Square size={11} aria-hidden="true" />
+            )}
             <span>Rectangle</span>
           </button>
           <button
             type="button"
-            disabled={readOnly}
-            onClick={() => {
-              setPoints(makeLShapePoints(bounds.widthM || initialWidthM, bounds.depthM || initialDepthM));
-              setIsClosed(true);
-              setBuiltNotice(null);
-            }}
-            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${glass.divider} ${glass.inactivePill}`}
+            disabled={readOnly || busyAction !== null || buildState === "building"}
+            aria-busy={busyAction === "lshape"}
+            onClick={() =>
+              runAction("lshape", () => {
+                setPoints(
+                  makeLShapePoints(
+                    Math.max(ROOM_WIDTH_MIN_M, bounds.widthM || initialWidthM),
+                    Math.max(ROOM_DEPTH_MIN_M, bounds.depthM || initialDepthM),
+                  ),
+                );
+                setIsClosed(true);
+                setHoverPoint(null);
+                setSnapCloseActive(false);
+                setBuiltNotice(null);
+              })
+            }
+            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-60 ${glass.divider} ${glass.inactivePill}`}
           >
+            {busyAction === "lshape" ? (
+              <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+            ) : doneAction === "lshape" ? (
+              <Check size={11} aria-hidden="true" />
+            ) : null}
             <span>L-Shape</span>
           </button>
           <button
             type="button"
-            disabled={readOnly || points.length === 0}
-            onClick={() => {
-              setPoints((prev) => prev.slice(0, -1));
-              setIsClosed(false);
-            }}
+            disabled={readOnly || points.length === 0 || busyAction !== null || buildState === "building"}
+            aria-busy={busyAction === "undo"}
+            onClick={() =>
+              runAction("undo", () => {
+                setPoints((prev) => prev.slice(0, -1));
+                setIsClosed(false);
+                setSnapCloseActive(false);
+              }, 110)
+            }
             aria-label="Undo last corner"
             className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-40 ${glass.divider} ${glass.inactivePill}`}
           >
-            <Undo2 size={12} aria-hidden="true" />
+            {busyAction === "undo" ? (
+              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Undo2 size={12} aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
-            disabled={readOnly}
-            onClick={() => {
-              setPoints([]);
-              setIsClosed(false);
-              saveCustomFloorPlanSketch(null);
-              setBuiltNotice(null);
-            }}
+            disabled={readOnly || busyAction !== null || buildState === "building"}
+            aria-busy={busyAction === "clear"}
+            onClick={() =>
+              runAction("clear", () => {
+                setPoints([]);
+                setIsClosed(false);
+                setHoverPoint(null);
+                setSnapCloseActive(false);
+                saveCustomFloorPlanSketch(null);
+                setBuiltNotice(null);
+              }, 140)
+            }
             aria-label="Clear canvas"
-            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${glass.divider} ${glass.inactivePill}`}
+            className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors disabled:opacity-40 ${glass.divider} ${glass.inactivePill}`}
           >
-            <Trash2 size={12} aria-hidden="true" />
+            {busyAction === "clear" ? (
+              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Trash2 size={12} aria-hidden="true" />
+            )}
           </button>
         </div>
 
@@ -598,7 +751,7 @@ export function FloorPlanSketchCanvas({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            applyWallLengthEdit(editingWallIdx, wallDraft);
+            runAction("wall-apply", () => applyWallLengthEdit(editingWallIdx, wallDraft), 140);
           }}
           className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
             isDark
@@ -620,10 +773,16 @@ export function FloorPlanSketchCanvas({
             />
             <button
               type="submit"
-              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-3 text-[11px] font-medium ${glass.activePill}`}
+              disabled={busyAction === "wall-apply"}
+              aria-busy={busyAction === "wall-apply"}
+              className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-3 text-[11px] font-medium disabled:opacity-60 ${glass.activePill}`}
             >
-              <Check size={12} aria-hidden="true" />
-              Apply
+              {busyAction === "wall-apply" ? (
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Check size={12} aria-hidden="true" />
+              )}
+              {busyAction === "wall-apply" ? "Updating…" : "Apply"}
             </button>
             <button
               type="button"
@@ -636,9 +795,9 @@ export function FloorPlanSketchCanvas({
         </form>
       ) : null}
 
-      {/* Interactive Grid-Snapped Drafting SVG Surface */}
+      {/* Interactive Grid-Snapped Drafting SVG Surface (10:7 matches 800×560 exactly — zero letterbox offset!) */}
       <div
-        className={`relative aspect-[4/3] w-full overflow-hidden rounded-xl border ${
+        className={`relative aspect-[10/7] w-full overflow-hidden rounded-xl border ${
           isDark
             ? "border-[color-mix(in_srgb,var(--gold-400)_28%,transparent)] bg-[var(--burgundy-950)]/90"
             : "border-[color-mix(in_srgb,var(--burgundy-800)_16%,transparent)] bg-[#FAF6EE]"
@@ -647,29 +806,44 @@ export function FloorPlanSketchCanvas({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
-          onClick={handleCanvasClick}
+          preserveAspectRatio="xMidYMid meet"
+          onPointerDown={handleCanvasPointerDown}
           onPointerMove={(e) => {
-            const pt = clientToMetres(e.clientX, e.clientY);
+            const raw = clientToMetres(e.clientX, e.clientY);
             if (draggingVertex !== null) {
               setPoints((prev) =>
-                prev.map((p, i) => (i === draggingVertex ? pt : p)),
+                prev.map((p, i) => (i === draggingVertex ? raw : p)),
               );
               setBuiltNotice(null);
             } else if (!isClosed) {
-              setHoverPoint(pt);
+              const { point, closing } = snapDrawingPoint(raw);
+              setHoverPoint(point);
+              setSnapCloseActive(closing);
             }
           }}
-          onPointerUp={() => setDraggingVertex(null)}
-          onPointerLeave={() => {
+          onPointerUp={(e) => {
+            if (draggingVertex !== null) {
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+            }
             setDraggingVertex(null);
-            setHoverPoint(null);
           }}
-          className={`h-full w-full select-none ${!isClosed ? "cursor-crosshair" : "cursor-default"}`}
+          onPointerCancel={() => setDraggingVertex(null)}
+          onPointerLeave={() => {
+            if (draggingVertex === null) {
+              setHoverPoint(null);
+              setSnapCloseActive(false);
+            }
+          }}
+          className={`h-full w-full touch-none select-none ${!isClosed ? "cursor-crosshair" : "cursor-default"}`}
           role="img"
           aria-label="Interactive room layout drawing canvas"
         >
           {/* 1m & 0.25m drafting grid */}
-          <g aria-hidden="true">
+          <g aria-hidden="true" pointerEvents="none">
             {Array.from({ length: Math.ceil(CANVAS_W / PX_PER_M) + 1 }).map((_, idx) => (
               <line
                 key={`vx-${idx}`}
@@ -712,17 +886,96 @@ export function FloorPlanSketchCanvas({
             />
           ) : null}
 
-          {/* Rubberband preview line while sketching walls */}
-          {!isClosed && points.length >= 1 && hoverPoint ? (
-            <line
-              x1={points[points.length - 1]!.xM * PX_PER_M}
-              y1={points[points.length - 1]!.yM * PX_PER_M}
-              x2={hoverPoint.xM * PX_PER_M}
-              y2={hoverPoint.yM * PX_PER_M}
-              stroke={isDark ? "var(--gold-300)" : "#8B6A3E"}
-              strokeWidth={2.5}
-              strokeDasharray="6 5"
-            />
+          {/* Rubberband preview line, live cursor dot, axis guides & live length pill */}
+          {!isClosed && hoverPoint ? (
+            <g pointerEvents="none">
+              {points.length >= 1 ? (
+                <>
+                  {/* Subtle full-canvas orthogonal alignment guide when lined up with previous corner */}
+                  {Math.abs(hoverPoint.xM - points[points.length - 1]!.xM) < 0.01 ? (
+                    <line
+                      x1={hoverPoint.xM * PX_PER_M}
+                      y1={0}
+                      x2={hoverPoint.xM * PX_PER_M}
+                      y2={CANVAS_H}
+                      stroke={isDark ? "rgba(227,194,122,0.22)" : "rgba(139,106,62,0.22)"}
+                      strokeWidth={1}
+                      strokeDasharray="3 4"
+                    />
+                  ) : null}
+                  {Math.abs(hoverPoint.yM - points[points.length - 1]!.yM) < 0.01 ? (
+                    <line
+                      x1={0}
+                      y1={hoverPoint.yM * PX_PER_M}
+                      x2={CANVAS_W}
+                      y2={hoverPoint.yM * PX_PER_M}
+                      stroke={isDark ? "rgba(227,194,122,0.22)" : "rgba(139,106,62,0.22)"}
+                      strokeWidth={1}
+                      strokeDasharray="3 4"
+                    />
+                  ) : null}
+
+                  <line
+                    x1={points[points.length - 1]!.xM * PX_PER_M}
+                    y1={points[points.length - 1]!.yM * PX_PER_M}
+                    x2={hoverPoint.xM * PX_PER_M}
+                    y2={hoverPoint.yM * PX_PER_M}
+                    stroke={snapCloseActive ? "#C5A059" : isDark ? "var(--gold-300)" : "#8B6A3E"}
+                    strokeWidth={snapCloseActive ? 3.5 : 2.5}
+                    strokeDasharray="6 5"
+                  />
+
+                  {/* Live preview segment length pill */}
+                  {(() => {
+                    const last = points[points.length - 1]!;
+                    const segLen = roundCm(Math.hypot(hoverPoint.xM - last.xM, hoverPoint.yM - last.yM));
+                    if (segLen < 0.25) return null;
+                    const mx = ((last.xM + hoverPoint.xM) / 2) * PX_PER_M;
+                    const my = ((last.yM + hoverPoint.yM) / 2) * PX_PER_M;
+                    return (
+                      <g transform={`translate(${mx} ${my})`}>
+                        <rect
+                          x={-34}
+                          y={-11}
+                          width={68}
+                          height={22}
+                          rx={11}
+                          fill={snapCloseActive ? "#C5A059" : isDark ? "#33101D" : "#5A0F24"}
+                          fillOpacity={0.92}
+                        />
+                        <text
+                          x={0}
+                          y={4}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={600}
+                          fontFamily="monospace"
+                          fill={snapCloseActive ? "#180A0F" : "#FAF6EE"}
+                        >
+                          {snapCloseActive ? "CLOSE" : formatVal(segLen)}
+                        </text>
+                      </g>
+                    );
+                  })()}
+                </>
+              ) : null}
+
+              {/* Snap preview dot exactly under pointer */}
+              <circle
+                cx={hoverPoint.xM * PX_PER_M}
+                cy={hoverPoint.yM * PX_PER_M}
+                r={snapCloseActive ? 13 : 9}
+                fill={snapCloseActive ? "rgba(197,160,89,0.28)" : "rgba(139,106,62,0.18)"}
+              />
+              <circle
+                cx={hoverPoint.xM * PX_PER_M}
+                cy={hoverPoint.yM * PX_PER_M}
+                r={5}
+                fill={snapCloseActive ? "#C5A059" : isDark ? "#E3C27A" : "#5A0F24"}
+                stroke="#FAF6EE"
+                strokeWidth={1.8}
+              />
+            </g>
           ) : null}
 
           {/* Clickable Wall Dimension Pills */}
@@ -740,6 +993,9 @@ export function FloorPlanSketchCanvas({
             return (
               <g
                 key={seg.id}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (readOnly) return;
@@ -786,15 +1042,23 @@ export function FloorPlanSketchCanvas({
             <g
               key={`pt-${idx}`}
               onPointerDown={(e) => {
-                if (readOnly) return;
+                if (readOnly || e.button !== 0) return;
                 e.stopPropagation();
                 if (!isClosed && idx === 0 && points.length >= 3) {
                   setIsClosed(true);
+                  setHoverPoint(null);
+                  setSnapCloseActive(false);
                   return;
                 }
+                if (!isClosed) return;
                 setDraggingVertex(idx);
+                try {
+                  svgRef.current?.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
               }}
-              className="cursor-move"
+              className={isClosed ? "cursor-move" : idx === 0 && points.length >= 3 ? "cursor-pointer" : "pointer-events-none"}
             >
               <circle
                 cx={pt.xM * PX_PER_M}
@@ -828,10 +1092,21 @@ export function FloorPlanSketchCanvas({
           {!isClosed && points.length >= 3 ? (
             <button
               type="button"
-              onClick={() => setIsClosed(true)}
-              className={`pointer-events-auto cursor-pointer rounded-full px-3 py-1 font-medium ${glass.activePill}`}
+              disabled={busyAction === "close"}
+              aria-busy={busyAction === "close"}
+              onClick={() =>
+                runAction("close", () => {
+                  setIsClosed(true);
+                  setHoverPoint(null);
+                  setSnapCloseActive(false);
+                }, 140)
+              }
+              className={`pointer-events-auto inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 font-medium disabled:opacity-60 ${glass.activePill}`}
             >
-              Close Shape
+              {busyAction === "close" ? (
+                <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{busyAction === "close" ? "Closing…" : "Close Shape"}</span>
             </button>
           ) : null}
         </div>
@@ -852,12 +1127,31 @@ export function FloorPlanSketchCanvas({
 
         <button
           type="button"
-          disabled={readOnly || points.length < 3}
+          disabled={readOnly || points.length < 3 || buildState === "building"}
+          aria-busy={buildState === "building"}
           onClick={handleBuildAndApply}
-          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-medium transition-opacity disabled:opacity-40 ${glass.activePill}`}
+          className={`inline-flex min-h-[38px] min-w-[210px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium transition-all disabled:opacity-55 ${
+            buildState === "done"
+              ? "bg-[#2C5234] text-[#FAF6EE]"
+              : glass.activePill
+          }`}
         >
-          <Sparkles size={13} aria-hidden="true" />
-          <span>Build Layout &amp; Apply to 3D</span>
+          {buildState === "building" ? (
+            <>
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+              <span>Building &amp; syncing 3D…</span>
+            </>
+          ) : buildState === "done" ? (
+            <>
+              <Check size={14} aria-hidden="true" />
+              <span>Applied to 3D Room</span>
+            </>
+          ) : (
+            <>
+              <Sparkles size={13} aria-hidden="true" />
+              <span>Build Layout &amp; Apply to 3D</span>
+            </>
+          )}
         </button>
       </div>
 
