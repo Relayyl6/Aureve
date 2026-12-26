@@ -304,17 +304,18 @@ export function HomeAnimatedSections() {
         }
       }
 
-      // Gently lift statement and fade up the 5-item furniture strip from progress 0.68 -> 0.96
+      // Start statement dead-center vertically while strip is hidden, then glide smoothly upward as the 5-card glass strip rises into view
       const stripP = clamp01((progress - 0.68) / 0.26);
       const easedStrip = stripP * stripP * (3 - 2 * stripP);
 
-      if (statementGroupRef.current) {
-        const liftY = -easedStrip * 18;
-        statementGroupRef.current.style.transform = `translate3d(0, ${liftY.toFixed(1)}px, 0)`;
+      if (statementGroupRef.current && stripGroupRef.current) {
+        const stripH = stripGroupRef.current.offsetHeight || 220;
+        const centerOffsetY = (1 - easedStrip) * (stripH * 0.52);
+        statementGroupRef.current.style.transform = `translate3d(0, ${centerOffsetY.toFixed(1)}px, 0)`;
       }
 
       if (stripGroupRef.current) {
-        const enterY = (1 - easedStrip) * 38;
+        const enterY = (1 - easedStrip) * 44;
         stripGroupRef.current.style.opacity = easedStrip.toFixed(3);
         stripGroupRef.current.style.transform = `translate3d(0, ${enterY.toFixed(1)}px, 0)`;
         stripGroupRef.current.style.pointerEvents = easedStrip > 0.35 ? "auto" : "none";
@@ -416,10 +417,10 @@ export function HomeAnimatedSections() {
                   >
                     <Link
                       href={item.href}
-                      className="group relative flex h-full flex-col justify-between border border-[var(--border-subtle)] bg-[#FFFFFF] p-3 transition-colors duration-300 hover:border-[var(--border-strong)] sm:p-4 [[data-appearance=burgundy]_&]:border-[#E8C98F]/20 [[data-appearance=burgundy]_&]:bg-[#FAF8F4]"
+                      className="glass-surface glass-surface-interactive group relative flex h-full flex-col justify-between overflow-hidden rounded-[18px] p-3.5 transition-all duration-300 sm:p-4"
                     >
                       <div className="flex items-center justify-end">
-                        <span className="font-mono text-[10.5px] tracking-[0.14em] tabular-nums text-[#2A0C16]/25 transition-colors duration-300 group-hover:text-[#7A5E35]">
+                        <span className="font-mono text-[10.5px] tracking-[0.14em] tabular-nums text-[var(--text-muted)] transition-colors duration-300 group-hover:text-[var(--text-accent)]">
                           {item.index}
                         </span>
                       </div>
@@ -430,17 +431,17 @@ export function HomeAnimatedSections() {
                           alt={item.imageAlt}
                           loading="lazy"
                           decoding="async"
-                          className="h-full w-full object-contain transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.05]"
+                          className="h-full w-full object-contain drop-shadow-[0_12px_20px_rgba(0,0,0,0.22)] transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.06]"
                         />
                       </div>
 
-                      <div className="flex items-center justify-between border-t border-[#1E1418]/10 pt-2.5">
-                        <span className="font-mono text-[10.5px] font-medium tracking-[0.16em] uppercase text-[#1E1418]">
+                      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
+                        <span className="font-mono text-[10.5px] font-medium tracking-[0.16em] uppercase text-[var(--text-primary)]">
                           {item.label}
                         </span>
                         <span
                           aria-hidden="true"
-                          className="font-mono text-xs text-[#1E1418]/45 transition-all duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#4A0E1E]"
+                          className="font-mono text-xs text-[var(--text-muted)] transition-all duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--text-accent)]"
                         >
                           ↗
                         </span>

@@ -170,6 +170,7 @@ export function LookbookSection() {
   const offsetPxRef = useRef(0);
   const headerRightRef = useRef<number | null>(null);
   const headerBottomOffsetRef = useRef<number | null>(null);
+  const trackHeightRef = useRef<number>(760);
   const vwRef = useRef(1440);
   const isInViewRef = useRef(false);
   const pendingRecycleSpanRef = useRef(0);
@@ -188,6 +189,7 @@ export function LookbookSection() {
       const secRect = sectionRef.current?.getBoundingClientRect();
       headerRightRef.current = rect ? rect.right : null;
       headerBottomOffsetRef.current = rect && secRect ? rect.bottom - secRect.top : null;
+      trackHeightRef.current = trackRef.current?.clientHeight || window.innerHeight || 760;
     };
     measureHeader();
     const ro =
@@ -304,6 +306,16 @@ export function LookbookSection() {
     });
   }, [pumpQueueFromServer]);
 
+  const computeShrinkRatio = useCallback((isMobile: boolean) => {
+    const trackH = Math.max(420, trackHeightRef.current || 760);
+    const headerBottom = headerBottomOffsetRef.current ?? (isMobile ? 168 : 186);
+    // Keep shortened tiles resting cleanly ~12px below the Lookbook subtitle (never colliding, never pushed too far down)
+    const desiredTop = headerBottom + (isMobile ? 10 : 12);
+    const trackPad = isMobile ? 24 : 32;
+    const raw = (desiredTop - trackPad) / trackH;
+    return Math.max(0.14, Math.min(isMobile ? 0.25 : 0.22, raw));
+  }, []);
+
   const applyVisualTransforms = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
@@ -321,18 +333,7 @@ export function LookbookSection() {
       headerRightRef.current ?? vw * (isMobile ? 0.56 : 0.44);
     const fadeStart = headerRight + (isMobile ? 44 : 110);
     const fadeEnd = headerRight - (isMobile ? 24 : 36);
-    // Measure exact clearance below the full Lookbook header (eyebrow + title + subtitle) on BOTH mobile & desktop so shortened tiles never touch the subtitle.
-    const trackH = track.clientHeight || window.innerHeight || 760;
-    const desiredClearance =
-      headerBottomOffsetRef.current !== null
-        ? headerBottomOffsetRef.current + (isMobile ? 16 : 22)
-        : isMobile
-          ? 200
-          : 224;
-    const shrinkRatio = Math.max(
-      0.18,
-      Math.min(0.36, (desiredClearance - (isMobile ? 12 : 16)) / Math.max(360, trackH)),
-    );
+    const shrinkRatio = computeShrinkRatio(isMobile);
 
     const children = track.children;
     let logicalX = padLeft;
@@ -360,7 +361,7 @@ export function LookbookSection() {
 
       logicalX += baseW + gap;
     }
-  }, [isReduced]);
+  }, [computeShrinkRatio, isReduced]);
 
   const syncTrack = useCallback(() => {
     const track = trackRef.current;
@@ -387,9 +388,9 @@ export function LookbookSection() {
           );
           if (nextCol) {
             isRecyclingRef.current = true;
-            const shrinkRatio = isMobile ? 0.28 : 0.16;
+            const shrinkRatio = computeShrinkRatio(isMobile);
             // Subtract exact visually occupied span (outer slot span minus shrunk column shift)
-            // so removing cols[0] causes 0.00px horizontal/scale discontinuity for columns 1..N.
+            // using the identical dynamic shrinkRatio so removing cols[0] causes 0.00px jump/stutter.
             pendingRecycleSpanRef.current += itemSpan - baseFirstW * shrinkRatio;
             columnsRef.current = [...columnsRef.current.slice(1), nextCol];
             setColumns(columnsRef.current);
@@ -400,7 +401,7 @@ export function LookbookSection() {
         }
       }
     }
-  }, [applyVisualTransforms, pumpQueueFromServer]);
+  }, [applyVisualTransforms, computeShrinkRatio, pumpQueueFromServer]);
 
   useLayoutEffect(() => {
     if (pendingRecycleSpanRef.current > 0) {
@@ -592,7 +593,7 @@ export function LookbookSection() {
             L<ElongatedO label="o" strokeWidth={5.2} />okbook
           </span>
         </h2>
-        <p className="mt-1.5 max-w-[36ch] text-[11.5px] leading-snug text-[var(--text-secondary)] sm:max-w-[54ch] sm:text-[13px]">
+        <p className="mt-1 max-w-[34ch] text-[11px] leading-snug text-[var(--text-secondary)] sm:max-w-none sm:whitespace-nowrap sm:text-[12.5px]">
           Curated spatial directions exploring how personality, light, and material converge.
         </p>
       </div>
