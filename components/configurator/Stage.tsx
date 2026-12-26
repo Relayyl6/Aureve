@@ -97,10 +97,10 @@ const CANVAS_GL_CONFIG = {
   outputColorSpace: THREE.SRGBColorSpace,
 };
 
-const SNAPSHOT_WIDTH = 720;
-const SNAPSHOT_HEIGHT = 450;
-const SNAPSHOT_QUALITY = 0.85;
-const SWEEP_CHUNK_SIZE = 3;
+const SNAPSHOT_WIDTH = 1280;
+const SNAPSHOT_HEIGHT = 800;
+const SNAPSHOT_QUALITY = 0.92;
+const SWEEP_CHUNK_SIZE = 2;
 
 type SweepCategory = NonNullable<RoomSnapshot["category"]>;
 
@@ -557,21 +557,15 @@ function MultiAngleSnapshotBridge({
       return { sourceCanvas, offscreen, ctx };
     };
 
-    const withBalancedCaptureLighting = <T,>(
-      targetPos: readonly [number, number, number],
-      fn: () => T,
-    ): T => {
-      const prevExposure = gl.toneMappingExposure;
-      const bounceFill = new THREE.PointLight("#FFFDF9", 0.7, 16, 1.15);
-      bounceFill.position.set(targetPos[0], Math.min(2.45, targetPos[1] + 0.35), targetPos[2]);
-      scene.add(bounceFill);
-      gl.toneMappingExposure = Math.max(prevExposure, 1.24);
+    const withHighResCapture = <T,>(fn: () => T): T => {
+      const prevDpr = gl.getPixelRatio();
+      const targetDpr = Math.min(2, Math.max(prevDpr, 2));
+      const changedDpr = Math.abs(targetDpr - prevDpr) > 0.01;
+      if (changedDpr) gl.setPixelRatio(targetDpr);
       try {
         return fn();
       } finally {
-        gl.toneMappingExposure = prevExposure;
-        scene.remove(bounceFill);
-        bounceFill.dispose();
+        if (changedDpr) gl.setPixelRatio(prevDpr);
       }
     };
 
@@ -590,9 +584,8 @@ function MultiAngleSnapshotBridge({
         camera.updateProjectionMatrix();
       }
       camera.updateMatrixWorld(true);
-      withBalancedCaptureLighting(pose.position, () => {
-        gl.render(scene, camera);
-      });
+      // Render with exact live room lighting, shadows & tone-mapping (no harsh flash fill)
+      gl.render(scene, camera);
 
       return {
         viewpointId: pose.viewpointId,
@@ -625,17 +618,19 @@ function MultiAngleSnapshotBridge({
       const snapshots: RoomSnapshot[] = [];
 
       try {
-        for (const pose of keyPoses) {
-          snapshots.push(
-            renderPoseToSnapshot(
-              pose,
-              buffer.sourceCanvas,
-              buffer.offscreen,
-              buffer.ctx,
-              capturedAt,
-            ),
-          );
-        }
+        withHighResCapture(() => {
+          for (const pose of keyPoses) {
+            snapshots.push(
+              renderPoseToSnapshot(
+                pose,
+                buffer.sourceCanvas,
+                buffer.offscreen,
+                buffer.ctx,
+                capturedAt,
+              ),
+            );
+          }
+        });
       } finally {
         camera.position.copy(prevPosition);
         camera.quaternion.copy(prevQuaternion);
@@ -685,6 +680,11 @@ function MultiAngleSnapshotBridge({
           label: poses[0]?.label ?? "Preparing camera sweep",
         });
 
+        const prevDpr = gl.getPixelRatio();
+        const targetDpr = Math.min(2, Math.max(prevDpr, 2));
+        const changedDpr = Math.abs(targetDpr - prevDpr) > 0.01;
+        if (changedDpr) gl.setPixelRatio(targetDpr);
+
         try {
           for (let i = 0; i < total; i += SWEEP_CHUNK_SIZE) {
             await nextAnimationFrame();
@@ -714,6 +714,7 @@ function MultiAngleSnapshotBridge({
             });
           }
         } finally {
+          if (changedDpr) gl.setPixelRatio(prevDpr);
           camera.position.copy(prevPosition);
           camera.quaternion.copy(prevQuaternion);
           camera.up.copy(prevUp);
@@ -744,13 +745,10 @@ function MultiAngleSnapshotBridge({
       const buffer = createOffscreenBuffer();
       if (!buffer) return null;
 
-      withBalancedCaptureLighting(
-        [camera.position.x, camera.position.y, camera.position.z],
-        () => {
-          gl.render(scene, camera);
-        },
-      );
-      const dataUrl = drawCoverSnapshot(buffer.sourceCanvas, buffer.offscreen, buffer.ctx);
+      const dataUrl = withHighResCapture(() => {
+        gl.render(scene, camera);
+        return drawCoverSnapshot(buffer.sourceCanvas, buffer.offscreen, buffer.ctx);
+      });
       const existingCustomCount = getCachedVaultSnapshots().filter(
         (s) => s.category === "custom",
       ).length;
