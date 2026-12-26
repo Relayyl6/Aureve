@@ -596,6 +596,196 @@ export function snapWallObjectToPolygon(
   };
 }
 
+function isWindowTreatmentObject(obj: SceneObject): boolean {
+  const cat = obj.category.toLowerCase();
+  const id = obj.catalogId.toLowerCase();
+  const lbl = obj.label.toLowerCase();
+  return (
+    cat === "curtain" ||
+    cat === "blinds" ||
+    id.includes("curtain") ||
+    id.includes("blind") ||
+    id.includes("drap") ||
+    id.includes("shade") ||
+    lbl.includes("curtain") ||
+    lbl.includes("blind") ||
+    lbl.includes("drap") ||
+    lbl.includes("shade")
+  );
+}
+
+export type OpeningPolygonPlacement = {
+  openingId: string;
+  edgeIdx: number;
+  xM: number;
+  zM: number;
+  nx: number;
+  nz: number;
+  rotY: number;
+  sCenter: number;
+  fitWidthM: number;
+};
+
+/**
+ * Deterministically maps every architectural opening (door / window / archway) onto a clear,
+ * non-overlapping real wall edge of `customPolygon`, shared identically by the 3D `RoomOpeningMesh`,
+ * the wall-interval bin-packer, and window-treatment pairing so blinds/curtains NEVER sit behind
+ * or detached from windows on ANY randomly drawn room!
+ */
+export function resolveOpeningPolygonPlacements(
+  openings: readonly RoomOpening[],
+  poly: readonly PolyPoint[],
+  roomDims: { widthM: number; depthM: number },
+): Map<string, OpeningPolygonPlacement> {
+  const result = new Map<string, OpeningPolygonPlacement>();
+  if (poly.length < 3 || openings.length === 0) return result;
+
+  const signed = polygonSignedArea(poly);
+  const halfW = roomDims.widthM / 2;
+  const halfD = roomDims.depthM / 2;
+  const edges = poly.map((a, i) => {
+    const b = poly[(i + 1) % poly.length]!;
+    const dx = b.xM - a.xM;
+    const dz = b.zM - a.zM;
+    const len = Math.hypot(dx, dz);
+    const tx = len > 1e-6 ? dx / len : 1;
+    const tz = len > 1e-6 ? dz / len : 0;
+    const nx = signed >= 0 ? -tz : tz;
+    const nz = signed >= 0 ? tx : -tx;
+    return { i, a, b, dx, dz, len, tx, tz, nx, nz };
+  });
+
+  const reservedByEdge = new Map<number, Array<{ sStart: number; sEnd: number }>>();
+
+  // Place windows first (preferring longer unobstructed daylight walls), then doors/archways
+  const ordered = [...openings].sort((a, b) => {
+    const rank = (o: RoomOpening) => (o.kind === "window" ? 0 : o.kind === "door" ? 1 : 2);
+    return rank(a) - rank(b) || b.widthM - a.widthM;
+  });
+
+  for (const op of ordered) {
+    // Original rectangular anchor center + inward normal direction
+    let origX = 0;
+    let origZ = 0;
+    let origNx = 0;
+    let origNz = 1;
+    if (op.wall === "north") {
+      origX = op.offsetM;
+      origZ = -halfD;
+      origNx = 0;
+      origNz = 1;
+    } else if (op.wall === "south") {
+      origX = op.offsetM;
+      origZ = halfD;
+      origNx = 0;
+      origNz = -1;
+    } else if (op.wall === "east") {
+      origX = halfW;
+      origZ = op.offsetM;
+      origNx = -1;
+      origNz = 0;
+    } else {
+      origX = -halfW;
+      origZ = op.offsetM;
+      origNx = 1;
+      origNz = 0;
+    }
+
+    let bestCost = Infinity;
+    let best: OpeningPolygonPlacement | null = null;
+
+    for (const widthScale of [1.0, 0.85, 0.72, 0.58]) {
+      const w = Math.max(0.55, op.widthM * widthScale);
+      const halfSpan = w / 2;
+      const cornerMargin = 0.14;
+
+      for (const em of edges) {
+        if (em.len < w + cornerMargin * 2) continue;
+        const minS = halfSpan + cornerMargin;
+        const maxS = em.len - halfSpan - cornerMargin;
+        const projS = ((origX - em.a.xM) * em.dx + (origZ - em.a.zM) * em.dz) / em.len;
+        const candidates = [em.len / 2, Math.max(minS, Math.min(maxS, projS))];
+        const used = reservedByEdge.get(em.i) ?? [];
+
+        for (const sCenter of candidates) {
+          const sStart = sCenter - halfSpan;
+          const sEnd = sCenter + halfSpan;
+          if (used.some((u) => sStart < u.sEnd + 0.18 && sEnd > u.sStart - 0.18)) continue;
+
+          const ex = em.a.xM + em.tx * sCenter;
+          const ez = em.a.zM + em.tz * sCenter;
+          if (
+            !isOrientedWallBoxClear(
+              ex,
+              ez,
+              em.tx,
+              em.tz,
+              em.nx,
+              em.nz,
+              halfSpan,
+              0.14,
+              poly,
+              em.i,
+              0.04,
+            )
+          ) {
+            continue;
+          }
+
+          const normalAlign = em.nx * origNx + em.nz * origNz;
+          const distCost = Math.hypot(ex - origX, ez - origZ) * 0.45;
+          const dirPenalty = (1 - normalAlign) * 1.4;
+          const crowdPenalty = used.length * 2.2;
+          const totalCost = distCost + dirPenalty + crowdPenalty;
+
+          if (totalCost < bestCost) {
+            bestCost = totalCost;
+            best = {
+              openingId: op.id,
+              edgeIdx: em.i,
+              xM: Math.round((ex + em.nx * 0.016) * 1000) / 1000,
+              zM: Math.round((ez + em.nz * 0.016) * 1000) / 1000,
+              nx: em.nx,
+              nz: em.nz,
+              rotY: Math.atan2(em.nx, em.nz),
+              sCenter,
+              fitWidthM: Math.round(w * 1000) / 1000,
+            };
+          }
+        }
+      }
+      if (best) break;
+    }
+
+    if (!best) {
+      // Fallback on longest edge cleanly centered
+      const longest = [...edges].sort((a, b) => b.len - a.len)[0]!;
+      const fitW = Math.max(0.5, Math.min(op.widthM, longest.len - 0.24));
+      best = {
+        openingId: op.id,
+        edgeIdx: longest.i,
+        xM: Math.round(((longest.a.xM + longest.b.xM) / 2 + longest.nx * 0.016) * 1000) / 1000,
+        zM: Math.round(((longest.a.zM + longest.b.zM) / 2 + longest.nz * 0.016) * 1000) / 1000,
+        nx: longest.nx,
+        nz: longest.nz,
+        rotY: Math.atan2(longest.nx, longest.nz),
+        sCenter: longest.len / 2,
+        fitWidthM: Math.round(fitW * 1000) / 1000,
+      };
+    }
+
+    result.set(op.id, best);
+    const list = reservedByEdge.get(best.edgeIdx) ?? [];
+    list.push({
+      sStart: best.sCenter - best.fitWidthM / 2,
+      sEnd: best.sCenter + best.fitWidthM / 2,
+    });
+    reservedByEdge.set(best.edgeIdx, list);
+  }
+
+  return result;
+}
+
 /**
  * Full polygon-aware room layout reconciler invoked whenever a client applies ANY arbitrary/random
  * drawn room shape. Keeps TV + media console paired cleanly on the feature wall, keeps curtains &
@@ -709,7 +899,30 @@ export function reconcileRoomObjectsToPolygon(
 
   let tvEdgePos: { position: [number, number, number]; rotationY: number; edgeIdx: number } | null =
     null;
-  let windowPlacement: { edgeIdx: number; sCenter: number } | null = null;
+
+  // 1a. Reserve all architectural doors & windows FIRST using the exact shared placement solver
+  // so 3D RoomOpeningMesh, blinds/curtains, and wall art agree to the exact millimetre!
+  const openingPlacements = resolveOpeningPolygonPlacements(
+    doc.room.openings,
+    poly,
+    doc.room.dimsM,
+  );
+  let primaryWindow: { opening: RoomOpening; placement: OpeningPolygonPlacement } | null = null;
+  for (const op of doc.room.openings) {
+    const pl = openingPlacements.get(op.id);
+    if (!pl) continue;
+    reserveSlot(
+      pl.edgeIdx,
+      pl.sCenter - pl.fitWidthM / 2 - 0.08,
+      pl.sCenter + pl.fitWidthM / 2 + 0.08,
+      0,
+      heightM,
+      op.id,
+    );
+    if (op.kind === "window" && !primaryWindow) {
+      primaryWindow = { opening: op, placement: pl };
+    }
+  }
 
   for (const obj of wallObjs) {
     const [ox, oy, oz] = obj.transform.position;
@@ -719,30 +932,43 @@ export function reconcileRoomObjectsToPolygon(
     const baseW = obj.dimsM.w * obj.transform.scale[0];
     const baseD = obj.dimsM.d * obj.transform.scale[2];
     const objH = obj.dimsM.h * obj.transform.scale[1];
-    const yMin = obj.category === "window" || obj.category === "curtain" ? 0 : Math.max(0.1, oy - objH / 2);
-    const yMax = obj.category === "window" || obj.category === "curtain" ? heightM : Math.min(heightM, oy + objH / 2);
+    const isWindowTreat = isWindowTreatmentObject(obj);
+    const isBlind =
+      obj.category === "blinds" ||
+      obj.catalogId.toLowerCase().includes("blind") ||
+      obj.label.toLowerCase().includes("blind") ||
+      obj.label.toLowerCase().includes("shade");
+    const yMin = isWindowTreat || obj.category === "window" ? 0 : Math.max(0.1, oy - objH / 2);
+    const yMax = isWindowTreat || obj.category === "window" ? heightM : Math.min(heightM, oy + objH / 2);
 
-    // Pair drapery cleanly onto the exact same wall & center as its window!
-    if (obj.category === "curtain" && windowPlacement) {
-      const em = edgeMeta[windowPlacement.edgeIdx]!;
-      const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
-      const ex = em.a.xM + em.tx * windowPlacement.sCenter;
-      const ez = em.a.zM + em.tz * windowPlacement.sCenter;
+    // Pair ALL curtains, drapery, sheers & roller blinds strictly IN FRONT of the real window opening!
+    // Window glass sits at +0.028m, bronze frame at +0.074m, protruding sill at +0.145m ->
+    // placing treatments at +0.165m guarantees they NEVER appear behind the window glass!
+    if (isWindowTreat && primaryWindow) {
+      const { opening: winOp, placement: wp } = primaryWindow;
+      const em = edgeMeta[wp.edgeIdx]!;
+      const ex = em.a.xM + em.tx * wp.sCenter;
+      const ez = em.a.zM + em.tz * wp.sCenter;
+      const forwardInset = isBlind
+        ? Math.max(0.155, 0.14 + baseD / 2)
+        : Math.max(0.17, 0.155 + baseD / 2);
+      const nextY = isBlind
+        ? Math.round(winOp.sillHeightM * 1000) / 1000
+        : 0;
       obj.transform.position = [
-        Math.round((ex + em.nx * wallInset) * 1000) / 1000,
-        Math.round(Math.max(0.2, Math.min(heightM - 0.1, oy)) * 1000) / 1000,
-        Math.round((ez + em.nz * wallInset) * 1000) / 1000,
+        Math.round((ex + em.nx * forwardInset) * 1000) / 1000,
+        nextY,
+        Math.round((ez + em.nz * forwardInset) * 1000) / 1000,
       ];
-      obj.transform.rotationY = Math.atan2(em.nx, em.nz);
-      const effHalf = baseW / 2 + padW;
-      reserveSlot(
-        windowPlacement.edgeIdx,
-        windowPlacement.sCenter - effHalf,
-        windowPlacement.sCenter + effHalf,
-        0,
-        heightM,
-        obj.id,
-      );
+      obj.transform.rotationY = wp.rotY;
+
+      // Match window width & blind height gracefully when a narrow drawn wall scaled the window down
+      const targetW = isBlind ? wp.fitWidthM + 0.04 : wp.fitWidthM + 0.2;
+      const sx = Math.round(Math.max(0.4, Math.min(1.6, targetW / Math.max(0.3, obj.dimsM.w))) * 1000) / 1000;
+      const sy = isBlind
+        ? Math.round(Math.max(0.45, Math.min(1.4, (winOp.heightM + 0.06) / Math.max(0.3, obj.dimsM.h))) * 1000) / 1000
+        : obj.transform.scale[1];
+      obj.transform.scale = [sx, sy, obj.transform.scale[2]];
       continue;
     }
 
@@ -849,9 +1075,6 @@ export function reconcileRoomObjectsToPolygon(
             rotationY: obj.transform.rotationY,
             edgeIdx: bestPick.edgeIdx,
           };
-        }
-        if (obj.category === "window") {
-          windowPlacement = { edgeIdx: bestPick.edgeIdx, sCenter: bestPick.sCenter };
         }
         placed = true;
         break;

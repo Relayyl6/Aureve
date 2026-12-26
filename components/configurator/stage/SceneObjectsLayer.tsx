@@ -20,7 +20,11 @@ import type {
   SceneDocument,
   SceneObject,
 } from "@/lib/scene/schema";
-import type { SpatialWarning } from "@/lib/scene/spatial";
+import {
+  resolveOpeningPolygonPlacements,
+  type OpeningPolygonPlacement,
+  type SpatialWarning,
+} from "@/lib/scene/spatial";
 import {
   BRASS_HEX,
   DARK_BRONZE_HEX,
@@ -3858,11 +3862,13 @@ function CatalogObjectSilhouette({
 function RoomOpeningMesh({
   opening,
   roomDims,
+  polygonPlacement,
   mood,
   lightingPreset,
 }: {
   opening: RoomOpening;
   roomDims: { widthM: number; depthM: number; heightM: number };
+  polygonPlacement?: OpeningPolygonPlacement;
   mood: ReturnType<typeof getLightingMood>;
   lightingPreset: string;
 }) {
@@ -3872,7 +3878,10 @@ function RoomOpeningMesh({
   let pos: [number, number, number] = [0, 0, 0];
   let rotY = 0;
 
-  if (opening.wall === "north") {
+  if (polygonPlacement) {
+    pos = [polygonPlacement.xM, 0, polygonPlacement.zM];
+    rotY = polygonPlacement.rotY;
+  } else if (opening.wall === "north") {
     pos = [opening.offsetM, 0, -halfD + 0.016];
     rotY = 0;
   } else if (opening.wall === "south") {
@@ -3887,7 +3896,7 @@ function RoomOpeningMesh({
   }
 
   const frameColor = opening.frameColor ?? (opening.kind === "door" ? "#5A4030" : DARK_BRONZE_HEX);
-  const w = opening.widthM;
+  const w = polygonPlacement?.fitWidthM ?? opening.widthM;
   const h = opening.heightM;
   const sill = opening.sillHeightM;
 
@@ -4284,16 +4293,27 @@ export function SceneObjectsLayer({
 
   return (
     <group ref={layerGroupRef} name="scene_objects_layer">
-      {/* Architectural Door, Window & Archway Openings */}
-      {doc.room.openings.map((opening) => (
-        <RoomOpeningMesh
-          key={opening.id}
-          opening={opening}
-          roomDims={doc.room.dimsM}
-          mood={mood}
-          lightingPreset={doc.lighting.preset}
-        />
-      ))}
+      {/* Architectural Door, Window & Archway Openings (aligned to real drawn polygon walls!) */}
+      {(() => {
+        const polyPlacements =
+          doc.room.customPolygon && doc.room.customPolygon.length >= 3
+            ? resolveOpeningPolygonPlacements(
+                doc.room.openings,
+                doc.room.customPolygon,
+                doc.room.dimsM,
+              )
+            : null;
+        return doc.room.openings.map((opening) => (
+          <RoomOpeningMesh
+            key={opening.id}
+            opening={opening}
+            roomDims={doc.room.dimsM}
+            polygonPlacement={polyPlacements?.get(opening.id)}
+            mood={mood}
+            lightingPreset={doc.lighting.preset}
+          />
+        ));
+      })()}
 
       {/* All Visible Scene Objects */}
       {visibleObjects.map((obj): ReactNode => {

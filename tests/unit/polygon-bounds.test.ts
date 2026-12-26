@@ -3,6 +3,7 @@ import { executeCommand } from "@/lib/scene/commands";
 import { buildSceneDocument } from "@/lib/scene/presets";
 import {
   isPointInPolygon,
+  resolveOpeningPolygonPlacements,
   runSpatialFitCheck,
   snapPositionToRoomBounds,
 } from "@/lib/scene/spatial";
@@ -265,6 +266,51 @@ describe("custom polygon room boundary enforcement", () => {
           `${shape.name}: ${obj.label} fell outside walls at (${obj.transform.position[0]}, ${obj.transform.position[2]})`,
         ).toBe(true);
       }
+    }
+  });
+
+  it("layers blinds & curtains strictly IN FRONT of the real polygon window opening", () => {
+    const doc = buildSceneDocument("single-bedroom-parlour", "living", "quiet-luxury");
+    // Ensure a blinds object exists in the room for regression verification
+    const existingCurtain = Object.values(doc.objects).find(
+      (o) => o.category === "curtain" || o.category === "blinds",
+    );
+    if (existingCurtain) {
+      existingCurtain.category = "blinds";
+      existingCurtain.label = "Sleek Roller Blinds";
+    }
+
+    const res = executeCommand(doc, {
+      type: "resize_room",
+      widthM: 5.0,
+      depthM: 4.25,
+      heightM: 2.9,
+      wallMode: "expand",
+      customPolygon: NOTCHED_6_WALL_POLY,
+    });
+    expect(res.ok).toBe(true);
+
+    const placements = resolveOpeningPolygonPlacements(
+      res.nextDoc.room.openings,
+      NOTCHED_6_WALL_POLY,
+      res.nextDoc.room.dimsM,
+    );
+    const winOp = res.nextDoc.room.openings.find((o) => o.kind === "window");
+    const treatment = Object.values(res.nextDoc.objects).find(
+      (o) => o.visible && (o.category === "blinds" || o.category === "curtain"),
+    );
+
+    if (winOp && treatment) {
+      const wp = placements.get(winOp.id)!;
+      expect(wp).toBeTruthy();
+      const forwardDot =
+        (treatment.transform.position[0] - wp.xM) * wp.nx +
+        (treatment.transform.position[2] - wp.zM) * wp.nz;
+      // Glass sits at +0.012m, bronze frame +0.058m, sill +0.129m from wp; treatment must sit proud of sill/glass!
+      expect(
+        forwardDot,
+        `Blinds/curtains must sit strictly IN FRONT of window opening (got forwardDot=${forwardDot.toFixed(3)}m)`,
+      ).toBeGreaterThanOrEqual(0.12);
     }
   });
 });

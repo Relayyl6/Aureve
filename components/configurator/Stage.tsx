@@ -18,7 +18,7 @@ import { getTierRenderProfile, type DeviceTier } from "@/lib/configurator/tier";
 import { getRoomCameraBounds, getViewpointPose, type RoomCameraBounds } from "@/lib/configurator/camera";
 import { MATERIALS_BY_ID, type SurfaceId } from "@/lib/scene/catalog";
 import type { MaterialChoice, SceneDocument, SceneObject } from "@/lib/scene/schema";
-import type { SpatialWarning } from "@/lib/scene/spatial";
+import { isPointInPolygon, type SpatialWarning } from "@/lib/scene/spatial";
 import {
   registerFullSweepCapturer,
   registerRoomSnapshotCapturer,
@@ -1153,7 +1153,13 @@ function AdaptiveRoomShell({
             />
           </mesh>
           <group>
-            {downlightPositions.map(([dx, dz], idx) => (
+            {downlightPositions
+              .filter(([dx, dz]) =>
+                doc.room.customPolygon && doc.room.customPolygon.length >= 3
+                  ? isPointInPolygon(dx, dz, doc.room.customPolygon)
+                  : true,
+              )
+              .map(([dx, dz], idx) => (
               <group key={`cdl-${idx}`} position={[dx, heightM - 0.004, dz]}>
                 <mesh rotation={[Math.PI / 2, 0, 0]}>
                   <ringGeometry args={[0.028, 0.044, 24]} />
