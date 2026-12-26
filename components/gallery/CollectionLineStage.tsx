@@ -176,23 +176,24 @@ export function CollectionLineStage({
       const descBottom = descRef.current?.getBoundingClientRect().bottom ?? 240;
       const headerBottom = controlsBottom ?? descBottom;
       const isMobile = vw < 640;
-      const sag = isMobile ? Math.round(vh * 0.036) : Math.min(62, Math.round(vh * 0.056));
+      const sag = isMobile ? Math.round(vh * 0.034) : Math.min(58, Math.round(vh * 0.052));
+      // Pre-allocate dedicated vertical clearance below Curated|Shuffle so expanding More+ never moves the rack
       const lineCenterY = Math.max(
-        Math.round(headerBottom + (isMobile ? 22 : 44)),
-        isMobile ? 210 : 268,
+        Math.round(headerBottom + (isMobile ? 54 : 70)),
+        isMobile ? 248 : 308,
       );
 
       let sheetW: number;
       let sheetH: number;
       if (isMobile) {
-        sheetW = clamp(Math.round(vw * 0.62), 200, 256);
-        const maxMobileH = Math.max(200, Math.min(Math.round(vh * 0.4), vh - lineCenterY - 142));
-        sheetH = clamp(Math.round(sheetW / 0.8), 200, maxMobileH);
+        sheetW = clamp(Math.round(vw * 0.6), 196, 250);
+        const maxMobileH = Math.max(196, Math.min(Math.round(vh * 0.38), vh - lineCenterY - 138));
+        sheetH = clamp(Math.round(sheetW / 0.8), 196, maxMobileH);
       } else {
         // Match R3 portrait print proportions (~0.80 aspect) with generous clearance above bottom caption HUD
         const aspect = 0.8;
-        const maxAvailableH = Math.max(240, vh - lineCenterY - 154);
-        sheetH = clamp(Math.round(Math.min(vh * 0.415, maxAvailableH)), 240, 420);
+        const maxAvailableH = Math.max(230, vh - lineCenterY - 150);
+        sheetH = clamp(Math.round(Math.min(vh * 0.4, maxAvailableH)), 230, 405);
         sheetW = Math.round(sheetH * aspect);
       }
 
@@ -203,14 +204,12 @@ export function CollectionLineStage({
 
     measure();
     const raf = requestAnimationFrame(() => setLineDrawn(true));
-    const timer = window.setTimeout(measure, 330);
     window.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(raf);
-      window.clearTimeout(timer);
       window.removeEventListener("resize", measure);
     };
-  }, [expanded]);
+  }, []);
 
   // Lock background page scroll cleanly while Collection stage is open
   useEffect(() => {
@@ -635,23 +634,10 @@ export function CollectionLineStage({
               <span>{expanded ? "Less" : "More +"}</span>
             </button>
           </p>
-
-          {/* Smooth CSS Grid accordion between More + and Less */}
-          <div
-            className={`grid transition-[grid-template-rows,opacity,margin] ${
-              isReduced ? "duration-0" : "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            } ${expanded ? "mt-1.5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0"}`}
-          >
-            <div className="overflow-hidden">
-              <p className="pb-0.5 text-[12px] leading-relaxed opacity-90 sm:text-[12.5px]">
-                {preferenceTheme.description}
-              </p>
-            </div>
-          </div>
         </div>
 
-        {/* Minimal Curated | Shuffle Pill (picture uploading lives directly on artwork elements inside the 3D studio) */}
-        <div ref={controlsRef} className="mt-2.5 flex items-center justify-center sm:mt-3">
+        {/* Minimal Curated | Shuffle Pill + Zero-Shift Expanding Note inside pre-allocated clearance */}
+        <div ref={controlsRef} className="relative mt-2.5 flex flex-col items-center sm:mt-3">
           <div
             role="group"
             aria-label="Template mode"
@@ -694,6 +680,28 @@ export function CollectionLineStage({
             >
               Shuffle
             </button>
+          </div>
+
+          {/* Smooth zero-layout-shift expansion occupying the pre-reserved gap above the jute cord */}
+          <div
+            aria-hidden={!expanded}
+            className={`pointer-events-none absolute top-full left-1/2 z-30 mt-2.5 w-[min(90vw,600px)] -translate-x-1/2 grid transition-[grid-template-rows,opacity,transform] ${
+              isReduced ? "duration-0" : "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            } ${
+              expanded
+                ? "translate-y-0 grid-rows-[1fr] opacity-100"
+                : "-translate-y-1.5 grid-rows-[0fr] opacity-0"
+            }`}
+          >
+            <div className="overflow-hidden">
+              <p
+                className={`px-3 text-center text-[11.5px] leading-[1.55] sm:text-[12.5px] ${
+                  isDark ? "text-[var(--ivory-50)]/76" : "text-[#2A0C16]/76"
+                }`}
+              >
+                {preferenceTheme.description}
+              </p>
+            </div>
           </div>
         </div>
       </div>

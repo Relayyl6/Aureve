@@ -47,6 +47,7 @@ import { readStoredBespokePicks } from "@/lib/scene/diff";
 import { ALL_HOUSE_TYPES } from "@/lib/scene/floorplan";
 import { SceneDocumentSchema, type SceneDocument } from "@/lib/scene/schema";
 import { SCENE_DOC_STORAGE_KEY } from "@/lib/scene/store";
+import { useCustomFloorPlanSketch } from "@/lib/floorplan-sketch";
 
 export type AttachedDesignSummary = {
   id: string;
@@ -381,19 +382,36 @@ export function ConsultForm({
   const briefNotes = useDesignBriefNotes();
   const selectedPreferences = useCustomerPreferences();
   const roomBrief = useBespokeRoomBrief();
+  const floorPlanSketch = useCustomFloorPlanSketch();
+
+  const [liveSceneDoc, setLiveSceneDoc] = useState<SceneDocument | null>(null);
+  const [liveBespokePicks, setLiveBespokePicks] = useState<ReturnType<typeof readStoredBespokePicks>>([]);
+
+  useEffect(() => {
+    const syncLive = () => {
+      setLiveSceneDoc(readLiveSceneDoc());
+      setLiveBespokePicks(readStoredBespokePicks());
+    };
+    syncLive();
+    window.addEventListener("storage", syncLive);
+    window.addEventListener("aureve:bespoke-targets-change", syncLive);
+    window.addEventListener("aureve:design-session-change", syncLive);
+    return () => {
+      window.removeEventListener("storage", syncLive);
+      window.removeEventListener("aureve:bespoke-targets-change", syncLive);
+      window.removeEventListener("aureve:design-session-change", syncLive);
+    };
+  }, []);
 
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
   const [draftOwnership, setDraftOwnership] = useState<string | null>(null);
+  const [draftPropertyType, setDraftPropertyType] = useState<string | null>(null);
   const [briefExpanded, setBriefExpanded] = useState(() => fromStudio);
   const [dossierOpen, setDossierOpen] = useState(false);
   const [showAllSnapshots, setShowAllSnapshots] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [status, setStatus] = useState<"idle" | "submitting" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
-
-  const messageValue = draftMessage ?? briefNotes;
-  const ownershipValue =
-    draftOwnership ?? (activeDesign ? (activeDesign.mode === "renter" ? "rent" : "own") : "");
 
   const activeRoomPack = useMemo(
     () => (activeDesign ? getRoomPack(activeDesign.roomId) : null),
@@ -413,12 +431,118 @@ export function ConsultForm({
     [snapshots],
   );
 
+  // Live room dimensions always reflect the client's latest Floor Plan edits or drawn sketch
+  const liveDimsDisplay = useMemo(() => {
+    if (liveSceneDoc) {
+      const { widthM, depthM, heightM } = liveSceneDoc.room.dimsM;
+      const area = (widthM * depthM).toFixed(1);
+      return `${widthM.toFixed(2)} × ${depthM.toFixed(2)} × ${heightM.toFixed(2)} m (${area} m²)`;
+    }
+    if (floorPlanSketch) {
+      return `${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} × ${floorPlanSketch.heightM.toFixed(2)} m (${floorPlanSketch.areaSqm.toFixed(1)} m²)`;
+    }
+    return roomBrief?.dimsLabel ?? null;
+  }, [floorPlanSketch, liveSceneDoc, roomBrief?.dimsLabel]);
+
+  const liveHouseTypeLabel = useMemo(() => {
+    if (!liveSceneDoc) return null;
+    return (
+      ALL_HOUSE_TYPES.find((h) => h.id === liveSceneDoc.houseType)?.name ??
+      humanizeId(liveSceneDoc.houseType)
+    );
+  }, [liveSceneDoc]);
+
+  const inferredPropertyType = useMemo(() => {
+    const ht = liveSceneDoc?.houseType;
+    if (!ht) return "";
+    if (ht.includes("duplex") || ht.includes("bungalow") || ht.includes("detached")) return "house";
+    return "apartment";
+  }, [liveSceneDoc?.houseType]);
+
+  // Auto-populate form message cleanly with every live studio change (dimensions, drawn walls, finishes, edits)
+  const autoPopulatedMessage = useMemo(() => {
+    if (briefNotes.trim()) return briefNotes;
+    if (!liveSceneDoc && !floorPlanSketch && !activeDesign && liveBespokePicks.length === 0) {
+      return "";
+    }
+    const lines: string[] = [];
+    const roomTitle = liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "Room";
+    const themeTitle = resolvedTheme?.name ?? (liveSceneDoc?.themeId ? humanizeId(liveSceneDoc.themeId) : null);
+    lines.push(
+      `3D Room Configuration: ${roomTitle}${liveHouseTypeLabel ? ` (${liveHouseTypeLabel})` : ""}${themeTitle ? ` · ${themeTitle}` : ""}`,
+    );
+    if (liveDimsDisplay) {
+      lines.push(`Exact Room Dimensions: ${liveDimsDisplay}`);
+    }
+    if (floorPlanSketch && floorPlanSketch.walls.length > 0) {
+      lines.push(
+        `Custom Drawn Layout Walls: ${floorPlanSketch.walls
+          .map((w) => `${w.label} ${w.lengthM.toFixed(2)}m`)
+          .join(" · ")}`,
+      );
+    }
+    if (liveSceneDoc) {
+      const visibleCount = Object.values(liveSceneDoc.objects).filter((o) => o.visible).length;
+      lines.push(
+        `Lighting & Mode: ${copy.viz.lights[liveSceneDoc.lighting.preset]} · ${
+          liveSceneDoc.mode === "renter" ? "Renter" : "Owner"
+        } mode · ${visibleCount} placed pieces`,
+      );
+    }
+    if (liveBespokePicks.length > 0) {
+      lines.push(
+        `Customisations Made: ${liveBespokePicks
+          .slice(0, 8)
+          .map((p) => `${p.title} (${p.materialSummary})`)
+          .join("; ")}`,
+      );
+    } else if (highlights.length > 0) {
+      lines.push(
+        `Selected Finishes: ${highlights.map((h) => `${h.label}: ${h.value}`).join("; ")}`,
+      );
+    }
+    return lines.join("\n");
+  }, [
+    activeDesign,
+    activeRoomPack?.name,
+    briefNotes,
+    floorPlanSketch,
+    highlights,
+    liveBespokePicks,
+    liveDimsDisplay,
+    liveHouseTypeLabel,
+    liveSceneDoc,
+    resolvedTheme?.name,
+  ]);
+
+  const messageValue = draftMessage ?? autoPopulatedMessage;
+  const ownershipValue =
+    draftOwnership ??
+    (liveSceneDoc
+      ? liveSceneDoc.mode === "renter"
+        ? "rent"
+        : "own"
+      : activeDesign
+        ? activeDesign.mode === "renter"
+          ? "rent"
+          : "own"
+        : "");
+  const propertyTypeValue = draftPropertyType ?? inferredPropertyType;
+
   const showBriefCard = Boolean(
-    design || activeDesign || snapshots.length > 0 || customArtUrl || roomBrief,
+    design ||
+      activeDesign ||
+      liveSceneDoc ||
+      floorPlanSketch ||
+      snapshots.length > 0 ||
+      customArtUrl ||
+      roomBrief,
   );
 
   const hasStudioSummaryData = Boolean(
     activeDesign ||
+      liveSceneDoc ||
+      floorPlanSketch ||
       snapshots.length > 0 ||
       customArtUrl ||
       roomBrief ||
@@ -426,14 +550,22 @@ export function ConsultForm({
       briefNotes.trim().length > 0,
   );
 
-  // Combine ALL captured 3D room angles + uploaded custom artwork into one inspectable lightbox gallery
+  // Combine ALL captured 3D room angles + custom drawn layout blueprint + uploaded artwork into lightbox
   const lightboxItems = useMemo<LightboxItem[]>(() => {
     const list: LightboxItem[] = snapshots.map((snap) => ({
       id: `snap-${snap.viewpointId}`,
       label: snap.label,
-      caption: `${activeRoomPack?.name ?? "3D Studio Room"} · ${snap.label}`,
+      caption: `${liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "3D Studio Room"} · ${snap.label}`,
       src: snap.dataUrl,
     }));
+    if (floorPlanSketch?.imageDataUrl) {
+      list.push({
+        id: "custom-floorplan-sketch",
+        label: "Custom Drawn Floor Plan",
+        caption: `${floorPlanSketch.roomLabel} · ${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m (${floorPlanSketch.areaSqm.toFixed(1)} m²)`,
+        src: floorPlanSketch.imageDataUrl,
+      });
+    }
     if (customArtUrl) {
       list.push({
         id: "custom-art",
@@ -443,7 +575,7 @@ export function ConsultForm({
       });
     }
     return list;
-  }, [activeRoomPack?.name, customArtUrl, snapshots]);
+  }, [activeRoomPack?.name, customArtUrl, floorPlanSketch, liveSceneDoc?.room.name, snapshots]);
 
   const visibleSnapshots = showAllSnapshots
     ? snapshots
@@ -598,14 +730,34 @@ export function ConsultForm({
             };
           })
       : undefined;
-    const liveChangesMade =
-      bespokePicks.length > 0
-        ? bespokePicks.slice(0, 40).map((p) => ({
-            item: p.title,
-            area: p.zoneLabel || (p.focusKind === "surface" ? "Room surface" : "Furniture"),
-            detail: p.materialSummary || "Customised in 3D Studio",
-          }))
-        : undefined;
+    const liveChangesMadeList = [
+      ...(liveDimsDisplay
+        ? [
+            {
+              item: "Room Dimensions",
+              area: liveSceneDoc?.room.name ?? activeRoomPack?.name ?? "Room Envelope",
+              detail: liveDimsDisplay,
+            },
+          ]
+        : []),
+      ...(floorPlanSketch && floorPlanSketch.walls.length > 0
+        ? [
+            {
+              item: "Custom Drawn Layout",
+              area: `${floorPlanSketch.walls.length} walls (${floorPlanSketch.areaSqm.toFixed(1)} m²)`,
+              detail: floorPlanSketch.walls
+                .map((w) => `${w.label}: ${w.lengthM.toFixed(2)} m`)
+                .join(" · "),
+            },
+          ]
+        : []),
+      ...bespokePicks.slice(0, 36).map((p) => ({
+        item: p.title,
+        area: p.zoneLabel || (p.focusKind === "surface" ? "Room surface" : "Furniture"),
+        detail: p.materialSummary || "Customised in 3D Studio",
+      })),
+    ];
+    const liveChangesMade = liveChangesMadeList.length > 0 ? liveChangesMadeList : undefined;
     const liveLightingDetail = liveDoc
       ? (() => {
           const g = liveDoc.lighting.groups;
@@ -689,7 +841,17 @@ export function ConsultForm({
               studioNotes: briefNotes.trim() ? briefNotes.trim().slice(0, 1200) : undefined,
             }
           : undefined,
-      previewImages: snapshots.length > 0 ? selectDiverseEmailPreviews(snapshots) : undefined,
+      previewImages: (() => {
+        const list = snapshots.length > 0 ? selectDiverseEmailPreviews(snapshots) : [];
+        if (floorPlanSketch?.imageDataUrl) {
+          const sketchEntry = {
+            label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`,
+            dataUrl: floorPlanSketch.imageDataUrl,
+          };
+          return [sketchEntry, ...list].slice(0, 5);
+        }
+        return list.length > 0 ? list : undefined;
+      })(),
       customArtwork: customArtUrl
         ? { label: "Client Uploaded Artwork", src: customArtUrl }
         : undefined,
@@ -869,17 +1031,25 @@ export function ConsultForm({
                     </div>
                   ) : null}
 
-                  {/* 2. Single Hairline Spec Summary Strip + Edit in 3D */}
+                  {/* 2. Single Hairline Spec Summary Strip (always reflects LIVE room dimensions!) + Edit in 3D */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#EAE3D8] py-2.5 [[data-appearance=burgundy]_&]:border-[#C89B54]/18">
                     <p className="font-mono text-[10.5px] tracking-[0.06em] text-[#5E4D52] tabular-nums [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
                       {[
-                        roomBrief?.dimsLabel,
-                        activeDesign
-                          ? activeDesign.mode === "renter"
+                        liveDimsDisplay,
+                        liveSceneDoc
+                          ? liveSceneDoc.mode === "renter"
                             ? "Renter"
                             : "Owner"
-                          : null,
-                        activeDesign ? copy.viz.lights[activeDesign.lighting.preset] : null,
+                          : activeDesign
+                            ? activeDesign.mode === "renter"
+                              ? "Renter"
+                              : "Owner"
+                            : null,
+                        liveSceneDoc
+                          ? copy.viz.lights[liveSceneDoc.lighting.preset]
+                          : activeDesign
+                            ? copy.viz.lights[activeDesign.lighting.preset]
+                            : null,
                         choiceCount > 0 ? `${choiceCount} choices` : null,
                       ]
                         .filter(Boolean)
@@ -894,6 +1064,35 @@ export function ConsultForm({
                       </Link>
                     ) : null}
                   </div>
+
+                  {/* Attached Custom Drawn Floor Plan Blueprint Preview (if drawn in Floor Plan studio) */}
+                  {floorPlanSketch?.imageDataUrl ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EAE3D8] bg-[#FAF7F1] p-2.5 [[data-appearance=burgundy]_&]:border-[#C89B54]/22 [[data-appearance=burgundy]_&]:bg-[#1A060C]">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={floorPlanSketch.imageDataUrl}
+                          alt="Client drawn room layout blueprint"
+                          className="h-12 w-16 shrink-0 rounded border border-[#DFD5C6] object-cover [[data-appearance=burgundy]_&]:border-[#C89B54]/28"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-[#180A0F] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+                            Drawn Floor Plan · {floorPlanSketch.widthM.toFixed(2)} × {floorPlanSketch.depthM.toFixed(2)} m
+                          </p>
+                          <p className="truncate text-[10.5px] text-[#6E5C62] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/62">
+                            {floorPlanSketch.walls.length} walls · {floorPlanSketch.areaSqm.toFixed(1)} m² · attached to email
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxIndex(snapshots.length)}
+                        className="shrink-0 cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
+                      >
+                        Inspect
+                      </button>
+                    </div>
+                  ) : null}
 
                   {/* 3. Concise Narrative Preview + Progressive Disclosure Dossier */}
                   {roomBrief ? (
@@ -962,7 +1161,11 @@ export function ConsultForm({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => setLightboxIndex(snapshots.length)}
+                                onClick={() =>
+                                  setLightboxIndex(
+                                    snapshots.length + (floorPlanSketch?.imageDataUrl ? 1 : 0),
+                                  )
+                                }
                                 className="shrink-0 cursor-pointer font-mono text-[10px] tracking-[0.12em] uppercase text-[#4A0E1E] underline underline-offset-4 [[data-appearance=burgundy]_&]:text-[#E3C27A]"
                               >
                                 Inspect
@@ -1102,7 +1305,8 @@ export function ConsultForm({
             <div className="border-b-2 border-[#180A0F] transition-colors focus-within:border-[#4A0E1E] [[data-appearance=burgundy]_&]:border-[#FAF9F6]/38 [[data-appearance=burgundy]_&]:focus-within:border-[#E3C27A]">
               <select
                 name="propertyType"
-                defaultValue=""
+                value={propertyTypeValue}
+                onChange={(e) => setDraftPropertyType(e.target.value)}
                 aria-label="Property type"
                 className="underline-field font-display w-full cursor-pointer bg-transparent py-3 text-xl tracking-[-0.01em] text-[#180A0F] outline-none sm:text-2xl [[data-appearance=burgundy]_&]:text-[#FAF9F6] [&>option]:bg-[#FAF9F6] [&>option]:text-[#180A0F] [[data-appearance=burgundy]_&>option]:bg-[#1B070E] [[data-appearance=burgundy]_&>option]:text-[#FAF9F6]"
               >

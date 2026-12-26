@@ -10,11 +10,13 @@ import {
   Layers,
   Maximize2,
   Minus,
+  Pencil,
   Plus,
   RotateCcw,
   Ruler,
   X,
 } from "lucide-react";
+import { FloorPlanSketchCanvas } from "@/components/configurator/floorplan/FloorPlanSketchCanvas";
 import { getStudioGlass } from "@/components/configurator/studio/studioGlass";
 import type { SceneCommand } from "@/lib/scene/commands";
 import {
@@ -495,6 +497,11 @@ export function FloorPlanModal({
   const [unit, setUnit] = useState<"m" | "cm">("m");
   const [stepCm, setStepCm] = useState<10 | 1>(10);
   const [wallMode, setWallMode] = useState<FloorPlanWallResizeMode>("expand");
+  const [canvasMode, setCanvasMode] = useState<"blueprint" | "draw">("blueprint");
+  const [inlineWallEdit, setInlineWallEdit] = useState<{
+    axis: "widthM" | "depthM";
+    value: string;
+  } | null>(null);
   const [dimDrafts, setDimDrafts] = useState<
     Partial<Record<"widthM" | "depthM" | "heightM", string>>
   >({});
@@ -927,14 +934,62 @@ export function FloorPlanModal({
                 <div className="flex items-center gap-2">
                   <Compass size={15} className={glass.badge} aria-hidden="true" />
                   <h3 id="fp-blueprint-heading" className={`text-xs font-semibold ${glass.heading}`}>
-                    Interactive 2D Blueprint
+                    {canvasMode === "draw" ? "Draw Your Space" : "Interactive 2D Blueprint"}
                   </h3>
                 </div>
-                <span className={`text-[11px] ${glass.muted}`}>
-                  Tap any room to enter in 3D
-                </span>
+                <div
+                  role="group"
+                  aria-label="Floor plan canvas mode"
+                  className={`inline-flex rounded-full border p-0.5 text-[11px] ${glass.divider}`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={canvasMode === "blueprint"}
+                    onClick={() => setCanvasMode("blueprint")}
+                    className={`min-h-[30px] cursor-pointer rounded-full px-2.5 font-medium transition-colors ${
+                      canvasMode === "blueprint" ? glass.activePill : glass.inactivePill
+                    }`}
+                  >
+                    2D Blueprint
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={canvasMode === "draw"}
+                    onClick={() => {
+                      setInlineWallEdit(null);
+                      setCanvasMode("draw");
+                    }}
+                    className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium transition-colors ${
+                      canvasMode === "draw" ? glass.activePill : glass.inactivePill
+                    }`}
+                  >
+                    <Pencil size={11} aria-hidden="true" />
+                    <span>Draw Layout</span>
+                  </button>
+                </div>
               </div>
 
+              {canvasMode === "draw" ? (
+                <FloorPlanSketchCanvas
+                  roomLabel={activePlanRoom.label}
+                  initialWidthM={doc.room.dimsM.widthM}
+                  initialDepthM={doc.room.dimsM.depthM}
+                  initialHeightM={doc.room.dimsM.heightM}
+                  unit={unit}
+                  isDark={isDark}
+                  readOnly={readOnly}
+                  onApplyTo3D={({ widthM, depthM, heightM }) => {
+                    dispatchCommand({
+                      type: "resize_room",
+                      widthM,
+                      depthM,
+                      heightM,
+                      wallMode,
+                    });
+                  }}
+                />
+              ) : (
+                <>
               {/* Quick room tap pills for effortless touch & screen-reader switching */}
               <div
                 role="tablist"
@@ -1157,81 +1212,162 @@ export function FloorPlanModal({
                           </text>
                         </g>
 
-                        {/* External Width & Depth Architectural Callout Lines for Active Room */}
+                        {/* Clickable External Width & Depth Architectural Callout Lines for Active Room */}
                         {isActive ? (
-                          <g pointerEvents="none">
-                            {/* Width callout above north wall */}
-                            <line
-                              x1={rx}
-                              y1={ry - 24}
-                              x2={rx + rw}
-                              y2={ry - 24}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <line
-                              x1={rx}
-                              y1={ry - 31}
-                              x2={rx}
-                              y2={ry - 17}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <line
-                              x1={rx + rw}
-                              y1={ry - 31}
-                              x2={rx + rw}
-                              y2={ry - 17}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <text
-                              x={rx + rw / 2}
-                              y={ry - 33}
-                              textAnchor="middle"
-                              fontSize={15}
-                              fontWeight={600}
-                              fill={isDark ? "var(--gold-300)" : "var(--burgundy-800)"}
+                          <g>
+                            {/* Clickable Width callout above north wall */}
+                            <g
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Edit room width (${formatMetres(room.widthM)})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (readOnly) return;
+                                setInlineWallEdit({
+                                  axis: "widthM",
+                                  value:
+                                    unit === "cm"
+                                      ? String(Math.round(room.widthM * 100))
+                                      : room.widthM.toFixed(2),
+                                });
+                              }}
+                              className="cursor-pointer"
                             >
-                              W {unit === "cm" ? formatCm(room.widthM) : formatMetres(room.widthM)}
-                            </text>
+                              <line
+                                x1={rx}
+                                y1={ry - 24}
+                                x2={rx + rw}
+                                y2={ry - 24}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={rx}
+                                y1={ry - 31}
+                                x2={rx}
+                                y2={ry - 17}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={rx + rw}
+                                y1={ry - 31}
+                                x2={rx + rw}
+                                y2={ry - 17}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <rect
+                                x={rx + rw / 2 - 48}
+                                y={ry - 50}
+                                width={96}
+                                height={24}
+                                rx={12}
+                                fill={
+                                  inlineWallEdit?.axis === "widthM"
+                                    ? "#C5A059"
+                                    : isDark
+                                      ? "rgba(26,7,14,0.92)"
+                                      : "rgba(255,252,246,0.96)"
+                                }
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.4}
+                              />
+                              <text
+                                x={rx + rw / 2}
+                                y={ry - 34}
+                                textAnchor="middle"
+                                fontSize={13.5}
+                                fontWeight={600}
+                                fill={
+                                  inlineWallEdit?.axis === "widthM"
+                                    ? "#180A0F"
+                                    : isDark
+                                      ? "var(--gold-300)"
+                                      : "var(--burgundy-800)"
+                                }
+                              >
+                                W {unit === "cm" ? formatCm(room.widthM) : formatMetres(room.widthM)} ✎
+                              </text>
+                            </g>
 
-                            {/* Depth callout left of west wall */}
-                            <line
-                              x1={rx - 24}
-                              y1={ry}
-                              x2={rx - 24}
-                              y2={ry + rd}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <line
-                              x1={rx - 31}
-                              y1={ry}
-                              x2={rx - 17}
-                              y2={ry}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <line
-                              x1={rx - 31}
-                              y1={ry + rd}
-                              x2={rx - 17}
-                              y2={ry + rd}
-                              stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
-                              strokeWidth={1.5}
-                            />
-                            <text
-                              x={rx - 36}
-                              y={ry + rd / 2}
-                              textAnchor="middle"
-                              fontSize={15}
-                              fontWeight={600}
-                              transform={`rotate(-90 ${rx - 36} ${ry + rd / 2})`}
-                              fill={isDark ? "var(--gold-300)" : "var(--burgundy-800)"}
+                            {/* Clickable Depth callout left of west wall */}
+                            <g
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Edit room depth (${formatMetres(room.depthM)})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (readOnly) return;
+                                setInlineWallEdit({
+                                  axis: "depthM",
+                                  value:
+                                    unit === "cm"
+                                      ? String(Math.round(room.depthM * 100))
+                                      : room.depthM.toFixed(2),
+                                });
+                              }}
+                              className="cursor-pointer"
                             >
-                              D {unit === "cm" ? formatCm(room.depthM) : formatMetres(room.depthM)}
-                            </text>
+                              <line
+                                x1={rx - 24}
+                                y1={ry}
+                                x2={rx - 24}
+                                y2={ry + rd}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={rx - 31}
+                                y1={ry}
+                                x2={rx - 17}
+                                y2={ry}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <line
+                                x1={rx - 31}
+                                y1={ry + rd}
+                                x2={rx - 17}
+                                y2={ry + rd}
+                                stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                strokeWidth={1.5}
+                              />
+                              <g transform={`rotate(-90 ${rx - 38} ${ry + rd / 2})`}>
+                                <rect
+                                  x={rx - 38 - 48}
+                                  y={ry + rd / 2 - 12}
+                                  width={96}
+                                  height={24}
+                                  rx={12}
+                                  fill={
+                                    inlineWallEdit?.axis === "depthM"
+                                      ? "#C5A059"
+                                      : isDark
+                                        ? "rgba(26,7,14,0.92)"
+                                        : "rgba(255,252,246,0.96)"
+                                  }
+                                  stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                                  strokeWidth={1.4}
+                                />
+                                <text
+                                  x={rx - 38}
+                                  y={ry + rd / 2 + 4}
+                                  textAnchor="middle"
+                                  fontSize={13.5}
+                                  fontWeight={600}
+                                  fill={
+                                    inlineWallEdit?.axis === "depthM"
+                                      ? "#180A0F"
+                                      : isDark
+                                        ? "var(--gold-300)"
+                                        : "var(--burgundy-800)"
+                                  }
+                                >
+                                  D {unit === "cm" ? formatCm(room.depthM) : formatMetres(room.depthM)} ✎
+                                </text>
+                              </g>
+                            </g>
                           </g>
                         ) : null}
                       </g>
@@ -1239,11 +1375,74 @@ export function FloorPlanModal({
                   })}
                 </svg>
 
+                {/* Floating Inline Wall Dimension Editor when clicking W or D callout directly on blueprint */}
+                {inlineWallEdit ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const raw = inlineWallEdit.value.trim().toLowerCase().replace(/,/g, ".");
+                      const isCm = raw.endsWith("cm");
+                      const isM = !isCm && raw.endsWith("m");
+                      const num = Number.parseFloat(raw.replace(/(cm|m)$/i, "").trim());
+                      if (Number.isFinite(num) && num > 0) {
+                        const metres = isCm
+                          ? num / 100
+                          : isM
+                            ? num
+                            : unit === "cm"
+                              ? num / 100
+                              : num;
+                        handleResizeDimension(inlineWallEdit.axis, metres);
+                      }
+                      setInlineWallEdit(null);
+                    }}
+                    className={`absolute top-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md ${
+                      isDark
+                        ? "border-[var(--gold-400)]/55 bg-[var(--burgundy-950)]/95"
+                        : "border-[var(--burgundy-800)]/30 bg-[#FAF6EE]/96"
+                    }`}
+                  >
+                    <span className={`font-mono text-[10px] tracking-[0.12em] uppercase ${glass.muted}`}>
+                      {inlineWallEdit.axis === "widthM" ? "Width" : "Depth"} ({unit})
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoFocus
+                      value={inlineWallEdit.value}
+                      onChange={(e) =>
+                        setInlineWallEdit((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setInlineWallEdit(null);
+                      }}
+                      className={`w-18 rounded-full border px-2 py-0.5 text-center font-mono text-xs ${glass.divider} bg-transparent ${glass.heading}`}
+                    />
+                    <button
+                      type="submit"
+                      className={`inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${glass.activePill}`}
+                    >
+                      <Check size={11} aria-hidden="true" />
+                      Set
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInlineWallEdit(null)}
+                      aria-label="Cancel inline wall edit"
+                      className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border ${glass.divider} ${glass.inactivePill}`}
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </form>
+                ) : null}
+
                 {/* Compass / North cue */}
                 <div
                   aria-hidden="true"
                   className={`pointer-events-none absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium ${glass.divider} ${glass.muted}`}
                 >
+                  <span>Click W / D to edit</span>
+                  <span>·</span>
                   <span>N ↑</span>
                   <span>·</span>
                   <span>1 grid = 1 m</span>
@@ -1284,6 +1483,8 @@ export function FloorPlanModal({
                   {activePlanRoom.label}: <strong className={glass.heading}>{activeRoomAreaSqm} m²</strong>
                 </span>
               </div>
+                </>
+              )}
             </section>
 
             {/* Live Room Dimensions & Door/Window Adjusters */}

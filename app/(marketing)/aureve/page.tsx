@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { StudioWalkthroughReel } from "@/components/marketing/StudioWalkthroughReel";
 import { ElongatedO } from "@/components/brand/ElongatedO";
 import { Eyebrow } from "@/components/ui/Eyebrow";
@@ -31,30 +30,6 @@ const STUDIO_PILLARS = [
     number: "03",
     title: "From room to conversation",
     body: "Save your spatial study and send it straight into a WhatsApp studio consultation.",
-  },
-] as const;
-
-const SIGNATURE_DIRECTIONS = [
-  {
-    id: "japandi",
-    name: copy.themes.japandi.name,
-    oneLiner: copy.themes.japandi.oneLiner,
-    imageSrc: "/images/gallery/japandi-washi.jpg",
-    alt: "Japandi and Wabi-Sabi living room direction",
-  },
-  {
-    id: "contemporary-luxury",
-    name: copy.themes["contemporary-luxury"].name,
-    oneLiner: copy.themes["contemporary-luxury"].oneLiner,
-    imageSrc: "/images/gallery/luxury-velvet.jpg",
-    alt: "Contemporary Luxury interior direction",
-  },
-  {
-    id: "lifestyle-art",
-    name: copy.themes["lifestyle-art"].name,
-    oneLiner: copy.themes["lifestyle-art"].oneLiner,
-    imageSrc: "/images/gallery/art-gallery.jpg",
-    alt: "Personalised Lifestyle Art interior direction",
   },
 ] as const;
 
@@ -166,66 +141,6 @@ export default function AureveStoryPage() {
                   </div>
                 </div>
               </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Signature Aesthetic Directions */}
-      <section
-        aria-label="Signature interior directions"
-        className="border-t border-[#E6DFD5] px-5 py-14 sm:px-10 sm:py-20 [[data-appearance=burgundy]_&]:border-[#C89B54]/18"
-      >
-        <div className="mx-auto max-w-[1240px]">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <Eyebrow className="text-[#7A5E35] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
-                Aesthetic Directions
-              </Eyebrow>
-              <h2 className="font-display mt-3 text-[clamp(1.9rem,3.4vw,2.9rem)] leading-[1.08] text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-                {copy.viz.introTitle}
-              </h2>
-            </div>
-
-            <Link
-              href="/designs"
-              className="text-xs font-medium tracking-[0.16em] text-[#4A0E1E] uppercase underline underline-offset-4 transition-colors hover:text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#E3C27A] [[data-appearance=burgundy]_&]:hover:text-[#FAF9F6]"
-            >
-              Explore Design Line →
-            </Link>
-          </div>
-
-          <div className="mt-8 grid gap-5 sm:grid-cols-3">
-            {SIGNATURE_DIRECTIONS.map((dir) => (
-              <Link
-                key={dir.id}
-                href={`/visualise#theme=${dir.id}`}
-                className="glass-surface group flex flex-col overflow-hidden rounded-[26px] border border-[#E5DDD2] bg-white/80 p-3 transition-all duration-300 hover:-translate-y-1 hover:border-[#4A0E1E]/35 hover:shadow-[0_18px_38px_-16px_rgba(42,12,22,0.16)] [[data-appearance=burgundy]_&]:border-[#C89B54]/22 [[data-appearance=burgundy]_&]:bg-[#230912]/78 [[data-appearance=burgundy]_&]:hover:border-[#E3C27A]/50"
-              >
-                <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[20px] bg-[#E6E0D6] [[data-appearance=burgundy]_&]:bg-[#16050B]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={dir.imageSrc}
-                    alt={dir.alt}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-                  />
-                </div>
-                <div className="flex flex-1 flex-col justify-between px-3 pt-4 pb-2">
-                  <div>
-                    <h3 className="font-display text-2xl text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-                      {dir.name}
-                    </h3>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[#5E4D52] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/72">
-                      {dir.oneLiner}
-                    </p>
-                  </div>
-                  <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-[#4A0E1E] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
-                    <span>{copy.gallery.cta}</span>
-                  </span>
-                </div>
-              </Link>
             ))}
           </div>
         </div>
