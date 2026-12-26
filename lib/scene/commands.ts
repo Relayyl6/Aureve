@@ -153,6 +153,12 @@ export const SceneCommandSchema = z.discriminatedUnion("type", [
     depthM: z.number().min(1.8).max(15).optional(),
     heightM: z.number().min(2.2).max(6).optional(),
     wallMode: z.enum(["expand", "partition"]).optional(),
+    customPolygon: z
+      .array(z.object({ xM: z.number(), zM: z.number() }))
+      .min(3)
+      .max(24)
+      .nullable()
+      .optional(),
   }),
   z.object({
     type: z.literal("move_opening"),
@@ -1197,6 +1203,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
     case "resize_room": {
       const prevW = next.room.dimsM.widthM;
       const prevD = next.room.dimsM.depthM;
+      const hasCustomPolygon = Array.isArray(cmd.customPolygon) && cmd.customPolygon.length >= 3;
       const resolved = propagateFloorPlanRoomResize(
         next.floorPlan.rooms,
         next.room.id,
@@ -1205,11 +1212,20 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           depthM: cmd.depthM,
           heightM: cmd.heightM,
         },
-        cmd.wallMode ?? "expand",
+        hasCustomPolygon ? "expand" : (cmd.wallMode ?? "expand"),
       );
       next.room.dimsM.widthM = resolved.widthM;
       next.room.dimsM.depthM = resolved.depthM;
       next.room.dimsM.heightM = resolved.heightM;
+
+      if (cmd.customPolygon === null) {
+        delete next.room.customPolygon;
+      } else if (hasCustomPolygon && cmd.customPolygon) {
+        next.room.customPolygon = cmd.customPolygon.map((pt) => ({
+          xM: Math.round(pt.xM * 1000) / 1000,
+          zM: Math.round(pt.zM * 1000) / 1000,
+        }));
+      }
 
       // Scale proportional coordinates cleanly & keep wall/ceiling/floor objects anchored inside new dimensions
       const ratioX = prevW > 0 ? next.room.dimsM.widthM / prevW : 1;

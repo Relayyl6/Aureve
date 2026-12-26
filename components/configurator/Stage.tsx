@@ -878,6 +878,108 @@ function AdaptiveRoomShell({
   const northSouthWallGeo = useMemo(() => createAoPlaneGeometry(widthM, heightM), [widthM, heightM]);
   const eastWestWallGeo = useMemo(() => createAoPlaneGeometry(depthM, heightM), [depthM, heightM]);
 
+  // Real custom-drawn room envelope (L-shape / 6-wall / notched polygon from Draw Layout)
+  const customShell = useMemo(() => {
+    const poly = doc.room.customPolygon;
+    if (!poly || poly.length < 3) return null;
+
+    // Signed area determines clockwise vs counter-clockwise winding in XZ plane
+    let signedArea = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      signedArea += a.xM * b.zM - b.xM * a.zM;
+    }
+
+    const shape = new THREE.Shape();
+    poly.forEach((p, idx) => {
+      // Shape X -> world X, Shape Y -> -world Z (so rotateX(-PI/2) maps (x, y, 0) -> (x, 0, -y) = (xM, 0, zM))
+      if (idx === 0) shape.moveTo(p.xM, -p.zM);
+      else shape.lineTo(p.xM, -p.zM);
+    });
+    shape.closePath();
+
+    const floorGeo = new THREE.ShapeGeometry(shape);
+    const ceilShape = new THREE.Shape();
+    poly.forEach((p, idx) => {
+      // rotateX(+PI/2) maps (x, y, 0) -> (x, 0, +y)
+      if (idx === 0) ceilShape.moveTo(p.xM, p.zM);
+      else ceilShape.lineTo(p.xM, p.zM);
+    });
+    ceilShape.closePath();
+    const ceilingGeo = new THREE.ShapeGeometry(ceilShape);
+
+    // Normalize UVs cleanly across world bounding box so wood/stone textures map crisply
+    for (const geo of [floorGeo, ceilingGeo]) {
+      const pos = geo.getAttribute("position");
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uv[i * 2] = (pos.getX(i) + halfW) / Math.max(0.5, widthM);
+        uv[i * 2 + 1] = (pos.getY(i) + halfD) / Math.max(0.5, depthM);
+      }
+      geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+      geo.setAttribute("uv1", new THREE.BufferAttribute(uv.slice(), 2));
+      geo.computeVertexNormals();
+    }
+
+    // Build edge wall transforms; pick north-most long edge as feature wall
+    type EdgeSeg = {
+      key: string;
+      midX: number;
+      midZ: number;
+      len: number;
+      rotY: number;
+      inX: number;
+      inZ: number;
+      score: number;
+    };
+    const rawEdges: EdgeSeg[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const dx = b.xM - a.xM;
+      const dz = b.zM - a.zM;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.05) continue;
+      // Right-hand perpendicular normalized inward vector based on winding
+      let nx = signedArea >= 0 ? -dz / len : dz / len;
+      let nz = signedArea >= 0 ? dx / len : -dx / len;
+      // Ensure normal points toward room interior center (0, 0) as tie-breaker for convex-ish notches
+      const midX = (a.xM + b.xM) / 2;
+      const midZ = (a.zM + b.zM) / 2;
+      if (signedArea === 0 && nx * -midX + nz * -midZ < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      const rotY = Math.atan2(nx, nz);
+      rawEdges.push({
+        key: `poly-wall-${i}`,
+        midX,
+        midZ,
+        len,
+        rotY,
+        inX: nx,
+        inZ: nz,
+        score: -midZ * 2 + len * 0.4,
+      });
+    }
+
+    let featureIdx = 0;
+    let bestScore = -Infinity;
+    rawEdges.forEach((e, idx) => {
+      if (e.score > bestScore) {
+        bestScore = e.score;
+        featureIdx = idx;
+      }
+    });
+
+    return {
+      floorGeo,
+      ceilingGeo,
+      edges: rawEdges.map((e, idx) => ({ ...e, isFeature: idx === featureIdx })),
+    };
+  }, [depthM, doc.room.customPolygon, halfD, halfW, widthM]);
+
   const windowOpenings = useMemo(
     () => doc.room.openings.filter((op) => op.kind === "window"),
     [doc.room.openings],
@@ -950,6 +1052,129 @@ function AdaptiveRoomShell({
         ? 0.17 * mood.daylightFactor
         : 0.08 * mood.daylightFactor;
   const downlightGlow = Math.max(0.08, mood.ceilingEmissive * 1.15);
+
+  if (customShell) {
+    return (
+      <group name={`room__${doc.room.id}__custom`}>
+        {/* Custom Polygon Floor */}
+        <group name="surf__floor" {...bindSurface("floor")}>
+          <mesh
+            position={[0, 0, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            geometry={customShell.floorGeo}
+            receiveShadow
+          >
+            <meshStandardMaterial
+              key={`${doc.themeId}:cfloor:${floorStyle.textureKind}`}
+              color={floorStyle.color}
+              map={floorPbr.map}
+              bumpMap={floorPbr.bumpMap}
+              bumpScale={floorPbr.bumpScale}
+              roughnessMap={floorPbr.roughnessMap}
+              roughness={floorStyle.roughness}
+              metalness={floorStyle.metalness}
+              envMapIntensity={0.95}
+              side={THREE.DoubleSide}
+              emissive={hFloor.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+              emissiveIntensity={hFloor.isSelected ? 0.12 : hFloor.isHovered ? 0.06 : 0}
+            />
+          </mesh>
+        </group>
+
+        {/* Custom Drawn Perimeter Walls + Satin Skirting + Shadow-Gap Reveals */}
+        {customShell.edges.map((edge) => {
+          const isFeat = edge.isFeature;
+          const style = isFeat ? featureStyle : wallStyle;
+          const pbr = isFeat ? featurePbr : wallPbr;
+          const hi = isFeat ? hFeature : hWall;
+          return (
+            <group
+              key={edge.key}
+              name={isFeat ? "surf__feature_wall" : "surf__wall"}
+              {...bindSurface(isFeat ? "feature_wall" : "wall")}
+              position={[edge.midX, 0, edge.midZ]}
+              rotation={[0, edge.rotY, 0]}
+            >
+              <mesh position={[0, heightM / 2, 0]} receiveShadow castShadow>
+                <planeGeometry args={[edge.len + 0.02, heightM]} />
+                <meshStandardMaterial
+                  key={`${doc.themeId}:cwall:${edge.key}:${style.textureKind}:${pbr.map ? "t" : "p"}`}
+                  color={style.color}
+                  map={pbr.map}
+                  bumpMap={pbr.bumpMap}
+                  bumpScale={pbr.bumpScale}
+                  roughnessMap={pbr.roughnessMap}
+                  roughness={style.roughness}
+                  metalness={style.metalness}
+                  envMapIntensity={0.74}
+                  side={THREE.DoubleSide}
+                  emissive={hi.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+                  emissiveIntensity={hi.isSelected ? 0.12 : hi.isHovered ? 0.06 : 0}
+                />
+              </mesh>
+              {/* 10 cm Satin Skirting */}
+              <mesh position={[0, skirtH / 2, 0.011]} receiveShadow>
+                <boxGeometry args={[edge.len, skirtH, 0.018]} />
+                <meshStandardMaterial color={style.color} roughness={0.44} envMapIntensity={0.8} />
+              </mesh>
+              {/* Shadow-gap reveal at floor skirting & ceiling */}
+              <mesh position={[0, skirtH + 0.004, 0.005]}>
+                <boxGeometry args={[edge.len, 0.007, 0.008]} />
+                <meshStandardMaterial color="#1F1B18" roughness={0.95} />
+              </mesh>
+              <mesh position={[0, heightM - 0.008, 0.009]}>
+                <boxGeometry args={[edge.len, 0.015, 0.014]} />
+                <meshStandardMaterial color="#1E1A18" roughness={0.95} />
+              </mesh>
+            </group>
+          );
+        })}
+
+        {/* Custom Polygon Ceiling + Trimless Recessed Downlights */}
+        <group name="surf__ceiling" {...bindSurface("ceiling")}>
+          <mesh
+            position={[0, heightM, 0]}
+            rotation={[Math.PI / 2, 0, 0]}
+            geometry={customShell.ceilingGeo}
+            receiveShadow
+          >
+            <meshStandardMaterial
+              key={`${doc.themeId}:cceil:${ceilingStyle.textureKind}:${ceilingPbr.map ? "t" : "p"}`}
+              color={ceilingStyle.color}
+              map={ceilingPbr.map}
+              bumpMap={ceilingPbr.bumpMap}
+              bumpScale={ceilingPbr.bumpScale * 0.7}
+              roughnessMap={ceilingPbr.roughnessMap}
+              roughness={ceilingStyle.roughness}
+              envMapIntensity={0.6}
+              side={THREE.DoubleSide}
+              emissive={hCeiling.isHighlighted ? GOLD_ACCENT_HEX : "#000000"}
+              emissiveIntensity={hCeiling.isSelected ? 0.12 : hCeiling.isHovered ? 0.06 : 0}
+            />
+          </mesh>
+          <group>
+            {downlightPositions.map(([dx, dz], idx) => (
+              <group key={`cdl-${idx}`} position={[dx, heightM - 0.004, dz]}>
+                <mesh rotation={[Math.PI / 2, 0, 0]}>
+                  <ringGeometry args={[0.028, 0.044, 24]} />
+                  <meshStandardMaterial color="#1D1B1A" roughness={0.82} side={THREE.DoubleSide} />
+                </mesh>
+                <mesh position={[0, -0.001, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                  <circleGeometry args={[0.028, 20]} />
+                  <meshStandardMaterial
+                    color="#FFF6E5"
+                    emissive="#FFE1AE"
+                    emissiveIntensity={downlightGlow}
+                    roughness={0.22}
+                  />
+                </mesh>
+              </group>
+            ))}
+          </group>
+        </group>
+      </group>
+    );
+  }
 
   return (
     <group name={`room__${doc.room.id}`}>

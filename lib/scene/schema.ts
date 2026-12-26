@@ -201,6 +201,17 @@ export const SceneDocumentSchema = z.object({
       depthM: z.number().positive(),
       heightM: z.number().positive(),
     }),
+    /** Optional centered custom room footprint polygon (metres) from Draw Layout canvas */
+    customPolygon: z
+      .array(
+        z.object({
+          xM: z.number(),
+          zM: z.number(),
+        }),
+      )
+      .min(3)
+      .max(24)
+      .optional(),
     openings: z.array(OpeningSchema),
     surfaces: z.record(z.string(), MaterialChoiceSchema),
   }),

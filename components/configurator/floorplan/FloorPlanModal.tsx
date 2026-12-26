@@ -1033,14 +1033,59 @@ export function FloorPlanModal({
                   unit={unit}
                   isDark={isDark}
                   readOnly={readOnly}
-                  onApplyTo3D={({ widthM, depthM, heightM }) => {
+                  onApplyTo3D={({ widthM, depthM, heightM, sketch }) => {
+                    // Convert drawn canvas points to bounding-box centered room coordinates (metres).
+                    // If the shape is a pure axis-aligned 4-corner rectangle, clear customPolygon
+                    // so standard recessed window/door cutouts keep fitting seamlessly.
+                    const pts = sketch.points;
+                    let customPolygon: Array<{ xM: number; zM: number }> | null = null;
+                    if (pts.length >= 3) {
+                      let minX = Infinity;
+                      let maxX = -Infinity;
+                      let minY = Infinity;
+                      let maxY = -Infinity;
+                      for (const p of pts) {
+                        if (p.xM < minX) minX = p.xM;
+                        if (p.xM > maxX) maxX = p.xM;
+                        if (p.yM < minY) minY = p.yM;
+                        if (p.yM > maxY) maxY = p.yM;
+                      }
+                      const rawW = Math.max(0.5, maxX - minX);
+                      const rawD = Math.max(0.5, maxY - minY);
+                      const cx = (minX + maxX) / 2;
+                      const cy = (minY + maxY) / 2;
+                      const scaleX = widthM / rawW;
+                      const scaleZ = depthM / rawD;
+
+                      const isAxisAlignedRect =
+                        pts.length === 4 &&
+                        pts.every((p, idx) => {
+                          const next = pts[(idx + 1) % pts.length]!;
+                          return (
+                            Math.abs(p.xM - next.xM) < 0.04 ||
+                            Math.abs(p.yM - next.yM) < 0.04
+                          );
+                        });
+
+                      if (!isAxisAlignedRect) {
+                        customPolygon = pts.map((p) => ({
+                          xM: Math.round((p.xM - cx) * scaleX * 1000) / 1000,
+                          zM: Math.round((p.yM - cy) * scaleZ * 1000) / 1000,
+                        }));
+                      }
+                    }
+
                     dispatchCommand({
                       type: "resize_room",
                       widthM,
                       depthM,
                       heightM,
-                      wallMode,
+                      wallMode: "expand",
+                      customPolygon,
                     });
+                    // Switch right back to the 2D blueprint after the confirmation paints
+                    // so the user immediately sees the transformed room shape & new W × D dimensions.
+                    window.setTimeout(() => setCanvasMode("blueprint"), 420);
                   }}
                 />
               ) : (
@@ -1161,7 +1206,27 @@ export function FloorPlanModal({
                         }}
                         className="cursor-pointer focus:outline-none"
                       >
-                        {/* Room Floor Slab */}
+                        {/* Room Floor Slab (renders custom drawn polygon when applied!) */}
+                        {isActive &&
+                        doc.room.customPolygon &&
+                        doc.room.customPolygon.length >= 3 ? (
+                          <polygon
+                            points={doc.room.customPolygon
+                              .map(
+                                (p) =>
+                                  `${(room.xM + room.widthM / 2 + p.xM) * SVG_SCALE},${(room.zM + room.depthM / 2 + p.zM) * SVG_SCALE}`,
+                              )
+                              .join(" ")}
+                            fill={
+                              isDark
+                                ? "rgba(88, 34, 45, 0.56)"
+                                : "rgba(242, 236, 226, 0.96)"
+                            }
+                            stroke={isDark ? "var(--gold-400)" : "var(--burgundy-800)"}
+                            strokeWidth={8}
+                            strokeLinejoin="miter"
+                          />
+                        ) : (
                         <rect
                           x={rx}
                           y={ry}
@@ -1187,6 +1252,7 @@ export function FloorPlanModal({
                           }
                           strokeWidth={isActive ? 8 : 4}
                         />
+                        )}
 
                         {/* Subtle inner architectural wall double-line on active room */}
                         {isActive ? (
@@ -1547,9 +1613,35 @@ export function FloorPlanModal({
                     Window
                   </span>
                 </div>
-                <span className="tabular-nums">
-                  {activePlanRoom.label}: <strong className={glass.heading}>{activeRoomAreaSqm} m²</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {doc.room.customPolygon && doc.room.customPolygon.length >= 3 ? (
+                    <button
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() =>
+                        runBtn("reset-rect", () =>
+                          dispatchCommand({
+                            type: "resize_room",
+                            widthM: doc.room.dimsM.widthM,
+                            depthM: doc.room.dimsM.depthM,
+                            heightM: doc.room.dimsM.heightM,
+                            wallMode: "expand",
+                            customPolygon: null,
+                          }),
+                        )
+                      }
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${glass.divider} ${glass.inactivePill}`}
+                    >
+                      {busyBtn === "reset-rect" ? (
+                        <Loader2 size={10} className="animate-spin" aria-hidden="true" />
+                      ) : null}
+                      <span>Custom {doc.room.customPolygon.length}-wall · Reset rect</span>
+                    </button>
+                  ) : null}
+                  <span className="tabular-nums">
+                    {activePlanRoom.label}: <strong className={glass.heading}>{activeRoomAreaSqm} m²</strong>
+                  </span>
+                </div>
               </div>
                 </>
               )}

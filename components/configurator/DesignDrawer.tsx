@@ -37,6 +37,7 @@ import {
   dispatchStudioFocusTarget,
   removeRoomSnapshot,
   saveBespokeRoomBrief,
+  setCustomArtUrl,
   setDesignBriefNotes,
   toggleCustomerPreference,
   triggerFullRoomSweepCapture,
@@ -1520,6 +1521,32 @@ export function DesignDrawer({
                       Attached to brief
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomArtUrl(null);
+                      if (sceneDoc) {
+                        const artEntry = Object.values(sceneDoc.objects).find(
+                          (o) => o.customArtUrl,
+                        );
+                        if (artEntry) {
+                          // Clear directly on store so frame updates live too
+                          void import("@/lib/scene/store").then(({ getGlobalSceneStore }) => {
+                            getGlobalSceneStore().getState().dispatch({
+                              type: "set_custom_art",
+                              objectId: artEntry.id,
+                              imageUrl: null,
+                            });
+                          });
+                        }
+                      }
+                    }}
+                    aria-label="Remove uploaded reference photo"
+                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-mono text-[10px] uppercase transition-colors ${hairline} ${mutedText} hover:opacity-100`}
+                  >
+                    <Trash2 size={11} aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
                 </div>
               ) : null}
             </div>
