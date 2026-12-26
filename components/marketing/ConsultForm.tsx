@@ -42,6 +42,11 @@ import {
   getRoomPack,
   type SurfaceMaterialOption,
 } from "@/lib/rooms/room-registry";
+import { getMaterialById } from "@/lib/scene/catalog";
+import { readStoredBespokePicks } from "@/lib/scene/diff";
+import { ALL_HOUSE_TYPES } from "@/lib/scene/floorplan";
+import { SceneDocumentSchema, type SceneDocument } from "@/lib/scene/schema";
+import { SCENE_DOC_STORAGE_KEY } from "@/lib/scene/store";
 
 export type AttachedDesignSummary = {
   id: string;
@@ -277,6 +282,77 @@ function classifySnapshotCategory(snap: RoomSnapshot): string {
   return "Key views";
 }
 
+function describeSpatialZone(
+  pos: readonly [number, number, number],
+  dims: { widthM: number; depthM: number },
+  anchor?: string,
+): string {
+  if (anchor === "ceiling") return "Ceiling (overhead)";
+  const nx = pos[0] / Math.max(0.5, dims.widthM / 2);
+  const nz = pos[2] / Math.max(0.5, dims.depthM / 2);
+  const ns = nz < -0.35 ? "North" : nz > 0.35 ? "South" : "";
+  const ew = nx < -0.35 ? "West" : nx > 0.35 ? "East" : "";
+  if (ns && ew) return `${ns}-${ew} quadrant`;
+  if (ns) return `${ns} wall zone`;
+  if (ew) return `${ew} wall zone`;
+  return "Room centre";
+}
+
+function describeFacingDirection(rotationY: number): string {
+  const norm = ((((rotationY * 180) / Math.PI) % 360) + 360) % 360;
+  // In Auréve room coordinates: 0° = +Z (South/viewer), 90° = +X (East), 180° = -Z (North/feature wall), 270° = -X (West)
+  if (norm < 22.5 || norm >= 337.5) return "Facing South (into room)";
+  if (norm < 67.5) return "Angled South-East";
+  if (norm < 112.5) return "Facing East";
+  if (norm < 157.5) return "Angled North-East";
+  if (norm < 202.5) return "Facing North (toward feature wall)";
+  if (norm < 247.5) return "Angled North-West";
+  if (norm < 292.5) return "Facing West";
+  return "Angled South-West";
+}
+
+function readLiveSceneDoc(): SceneDocument | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SCENE_DOC_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = SceneDocumentSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function selectDiverseEmailPreviews(
+  snapshots: RoomSnapshot[],
+): Array<{ label: string; dataUrl: string }> {
+  if (snapshots.length <= 5) {
+    return snapshots.map((s) => ({ label: s.label, dataUrl: s.dataUrl }));
+  }
+  const picked: RoomSnapshot[] = [];
+  const used = new Set<string>();
+  const take = (predicate: (s: RoomSnapshot) => boolean) => {
+    const found = snapshots.find((s) => !used.has(s.viewpointId) && predicate(s));
+    if (found) {
+      used.add(found.viewpointId);
+      picked.push(found);
+    }
+  };
+  take((s) => s.category === "key" || s.viewpointId.includes("entry"));
+  take((s) => s.category === "overview" || s.viewpointId.includes("overview"));
+  take((s) => s.category === "orbit");
+  take((s) => s.category === "detail");
+  take((s) => s.category === "custom");
+  for (const s of snapshots) {
+    if (picked.length >= 5) break;
+    if (!used.has(s.viewpointId)) {
+      used.add(s.viewpointId);
+      picked.push(s);
+    }
+  }
+  return picked.map((s) => ({ label: s.label, dataUrl: s.dataUrl }));
+}
+
 function buildSnapshotCategorySummary(snapshots: RoomSnapshot[]): string {
   if (snapshots.length === 0) return "";
   const counts = new Map<string, number>();
@@ -462,6 +538,103 @@ export function ConsultForm({
     const rawMessage = String(formData.get("message") ?? "");
     const composedMessage = buildComposedMessage(rawMessage);
 
+    const liveDoc = readLiveSceneDoc();
+    const bespokePicks = readStoredBespokePicks();
+
+    const houseTypeLabel = liveDoc
+      ? (ALL_HOUSE_TYPES.find((h) => h.id === liveDoc.houseType)?.name ?? liveDoc.houseType)
+      : undefined;
+    const liveDimsLabel = liveDoc
+      ? `${liveDoc.room.dimsM.widthM.toFixed(2)} × ${liveDoc.room.dimsM.depthM.toFixed(2)} × ${liveDoc.room.dimsM.heightM.toFixed(2)} m (${(liveDoc.room.dimsM.widthM * liveDoc.room.dimsM.depthM).toFixed(1)} m²)`
+      : roomBrief?.dimsLabel;
+    const liveSurfaces = liveDoc
+      ? Object.entries(liveDoc.room.surfaces)
+          .slice(0, 8)
+          .map(([key, choice]) => {
+            if (!choice) return null;
+            const mat = getMaterialById(choice.materialId);
+            return {
+              surface: humanizeId(key),
+              material: mat?.name ?? humanizeId(choice.materialId),
+              colorHex: choice.customColor ?? choice.tint ?? mat?.defaultHex,
+              pattern: choice.pattern ? humanizeId(choice.pattern) : undefined,
+            };
+          })
+          .filter((s): s is NonNullable<typeof s> => s !== null)
+      : undefined;
+    const liveOpenings = liveDoc
+      ? liveDoc.room.openings.slice(0, 12).map((op) => ({
+          kind: humanizeId(op.kind),
+          wall: humanizeId(op.wall),
+          sizeLabel: `${op.widthM.toFixed(2)} × ${op.heightM.toFixed(2)} m`,
+        }))
+      : undefined;
+    const livePlacedElements = liveDoc
+      ? Object.values(liveDoc.objects)
+          .filter((obj) => obj.visible)
+          .slice(0, 45)
+          .map((obj) => {
+            const finishes = Object.entries(obj.parts)
+              .slice(0, 3)
+              .map(([partId, ch]) => {
+                const mat = getMaterialById(ch.materialId);
+                const hex = ch.customColor ?? ch.tint;
+                const finishName = hex ? FINISH_NAME_BY_HEX.get(hex.toLowerCase()) : undefined;
+                const name = finishName
+                  ? `${mat?.name ?? humanizeId(ch.materialId)} (${finishName})`
+                  : (mat?.name ?? humanizeId(ch.materialId));
+                return `${humanizeId(partId)}: ${name}`;
+              })
+              .join(", ");
+            return {
+              label: obj.label,
+              category: humanizeId(obj.category),
+              zone: describeSpatialZone(obj.transform.position, liveDoc.room.dimsM, obj.anchor),
+              facing: describeFacingDirection(obj.transform.rotationY),
+              dimsLabel: `${obj.dimsM.w.toFixed(2)} × ${obj.dimsM.d.toFixed(2)} × ${obj.dimsM.h.toFixed(2)} m`,
+              finishSummary: finishes.slice(0, 180),
+              isCustomAi: Boolean(obj.parametricSpec && obj.parametricSpec.parts.length > 0),
+              hasCustomArt: Boolean(obj.customArtUrl),
+            };
+          })
+      : undefined;
+    const liveChangesMade =
+      bespokePicks.length > 0
+        ? bespokePicks.slice(0, 40).map((p) => ({
+            item: p.title,
+            area: p.zoneLabel || (p.focusKind === "surface" ? "Room surface" : "Furniture"),
+            detail: p.materialSummary || "Customised in 3D Studio",
+          }))
+        : undefined;
+    const liveLightingDetail = liveDoc
+      ? (() => {
+          const g = liveDoc.lighting.groups;
+          const parts: string[] = [copy.viz.lights[liveDoc.lighting.preset]];
+          if (g?.daylight) {
+            parts.push(
+              `Daylight ${g.daylight.on ? `${Math.round(g.daylight.level * 100)}%` : "Off"}`,
+            );
+          }
+          if (g?.ceiling) {
+            parts.push(
+              `Ceiling ${g.ceiling.on ? `${Math.round(g.ceiling.level * 100)}%` : "Off"}`,
+            );
+          }
+          if (g?.lamps) {
+            parts.push(`Lamps ${g.lamps.on ? `${Math.round(g.lamps.level * 100)}%` : "Off"}`);
+          }
+          return parts.join(" · ");
+        })()
+      : undefined;
+    const captureBreakdown =
+      snapshots.length > 0
+        ? {
+            totalViews: snapshots.length,
+            categories: snapshotCategorySummary || `${snapshots.length} studio views`,
+            viewLabels: snapshots.slice(0, 60).map((s) => s.label),
+          }
+        : undefined;
+
     const payload = {
       name: String(formData.get("name") ?? ""),
       email: String(formData.get("email") ?? ""),
@@ -483,12 +656,19 @@ export function ConsultForm({
           }
         : undefined,
       studioSpec:
-        activeDesign || highlights.length > 0 || selectedPreferences.length > 0 || briefNotes.trim()
+        activeDesign ||
+        liveDoc ||
+        highlights.length > 0 ||
+        selectedPreferences.length > 0 ||
+        briefNotes.trim()
           ? {
-              roomName: activeRoomPack?.name,
+              roomName: liveDoc?.room.name ?? activeRoomPack?.name,
+              houseType: houseTypeLabel,
+              dimsLabel: liveDimsLabel,
               themeName: resolvedTheme?.name,
-              mode: activeDesign?.mode,
+              mode: liveDoc?.mode ?? activeDesign?.mode,
               lightingLabel: activeDesign ? copy.viz.lights[activeDesign.lighting.preset] : undefined,
+              lightingDetail: liveLightingDetail,
               choiceCount: choiceCount > 0 ? choiceCount : undefined,
               preferences:
                 selectedPreferences.length > 0 ? selectedPreferences.slice(0, 12) : undefined,
@@ -500,13 +680,16 @@ export function ConsultForm({
                       swatchHex: h.swatchHex,
                     }))
                   : undefined,
+              surfaces: liveSurfaces && liveSurfaces.length > 0 ? liveSurfaces : undefined,
+              openings: liveOpenings && liveOpenings.length > 0 ? liveOpenings : undefined,
+              placedElements:
+                livePlacedElements && livePlacedElements.length > 0 ? livePlacedElements : undefined,
+              changesMade: liveChangesMade,
+              captureBreakdown,
               studioNotes: briefNotes.trim() ? briefNotes.trim().slice(0, 1200) : undefined,
             }
           : undefined,
-      previewImages:
-        snapshots.length > 0
-          ? snapshots.slice(0, 5).map((s) => ({ label: s.label, dataUrl: s.dataUrl }))
-          : undefined,
+      previewImages: snapshots.length > 0 ? selectDiverseEmailPreviews(snapshots) : undefined,
       customArtwork: customArtUrl
         ? { label: "Client Uploaded Artwork", src: customArtUrl }
         : undefined,

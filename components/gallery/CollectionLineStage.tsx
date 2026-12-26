@@ -2,17 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent } from "react";
 import { RoomVignette } from "@/components/gallery/RoomVignette";
 import { ViewToggle } from "@/components/ui/ViewToggle";
 import { ClothCurveDivider } from "@/components/ui/ClothCurveDivider";
 import { useClothScroll } from "@/lib/motion/useClothScroll";
-import {
-  setCustomArtUrl,
-  useAppearanceMode,
-  useCustomArtUrl,
-} from "@/lib/design-session";
-import { readAndResizeImageFile } from "@/lib/image-resize";
+import { useAppearanceMode } from "@/lib/design-session";
 import type { LineDebugApi } from "@/lib/gallery/gallery-types";
 import {
   generateRandomBespokeTemplates,
@@ -70,17 +64,14 @@ export function CollectionLineStage({
   const { isReduced } = useMotionLevel();
   const appearance = useAppearanceMode();
   const isDark = appearance === "burgundy";
-  const customArtUrl = useCustomArtUrl();
   const [selectedTheme, setSelectedTheme] = useState<CollectionThemeSummary>(initialTheme);
   const theme = selectedTheme;
   const isSwitcher = mode === "studio-switcher";
-  const [view, setView] = useState<"gallery" | "list">(isReduced ? "list" : "gallery");
+  const [view, setView] = useState<"gallery" | "list">("gallery");
   const [activeIdx, setActiveIdx] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [templateMode, setTemplateMode] = useState<"curated" | "random">("curated");
   const [shuffleSeed, setShuffleSeed] = useState(1);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [lineDrawn, setLineDrawn] = useState(isReduced);
   const [layout, setLayout] = useState({
     vw: 1917,
@@ -102,9 +93,8 @@ export function CollectionLineStage({
   const templateCount = templates.length;
 
   const modalRef = useRef<HTMLDivElement>(null);
-  const descRef = useRef<HTMLParagraphElement>(null);
+  const descRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const sheetRefs = useRef<(HTMLDivElement | null)[]>([]);
   const swayFillRef = useRef<HTMLDivElement>(null);
   const activeIdxRef = useRef(0);
@@ -174,45 +164,22 @@ export function CollectionLineStage({
     nudgeSheets();
   };
 
-  const handleUploadChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setUploadError(null);
-    try {
-      const resizedDataUrl = await readAndResizeImageFile(file);
-      setCustomArtUrl(resizedDataUrl);
-      nudgeSheets();
-    } catch {
-      setUploadError("Could not read that image. Try a JPG, PNG, or WebP file.");
-    } finally {
-      setUploading(false);
-      e.target.value = "";
-    }
-  };
-
-  const handleClearPhoto = () => {
-    setCustomArtUrl(null);
-    setUploadError(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-    nudgeSheets();
-  };
-
-  // Measure viewport & action bar bottom so wire & pegs keep generous clearance below controls
+  // Measure viewport & action bar bottom; enforce gallery-only on desktop (>= 640px)
   useEffect(() => {
     const measure = () => {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      if (vw >= 640) {
+        setView("gallery");
+      }
       const controlsBottom = controlsRef.current?.getBoundingClientRect().bottom;
-      const descBottom = descRef.current?.getBoundingClientRect().bottom ?? 265;
+      const descBottom = descRef.current?.getBoundingClientRect().bottom ?? 240;
       const headerBottom = controlsBottom ?? descBottom;
       const isMobile = vw < 640;
       const sag = isMobile ? Math.round(vh * 0.036) : Math.min(62, Math.round(vh * 0.056));
       const lineCenterY = Math.max(
-        Math.round(headerBottom + (isMobile ? 22 : 42)),
-        isMobile ? 210 : 258,
+        Math.round(headerBottom + (isMobile ? 22 : 44)),
+        isMobile ? 210 : 268,
       );
 
       let sheetW: number;
@@ -236,12 +203,14 @@ export function CollectionLineStage({
 
     measure();
     const raf = requestAnimationFrame(() => setLineDrawn(true));
+    const timer = window.setTimeout(measure, 330);
     window.addEventListener("resize", measure);
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
       window.removeEventListener("resize", measure);
     };
-  }, [expanded, customArtUrl, uploadError]);
+  }, [expanded]);
 
   // Lock background page scroll cleanly while Collection stage is open
   useEffect(() => {
@@ -557,7 +526,10 @@ export function CollectionLineStage({
               <span aria-hidden="true">↗</span>
             </Link>
           ) : null}
-          <ViewToggle view={view} onChange={setView} surface={isDark ? "dark" : "light"} />
+          {/* List view toggle is mobile-only (< sm); desktop stays in the gallery clothesline */}
+          <div className="sm:hidden">
+            <ViewToggle view={view} onChange={setView} surface={isDark ? "dark" : "light"} />
+          </div>
           {isSwitcher ? (
             <button
               type="button"
@@ -632,257 +604,226 @@ export function CollectionLineStage({
         </div>
       ) : null}
 
-      {/* Centered Collection Header: Clean Title, Quiet 1-Line Subtitle & Minimal Utility Strip */}
-      <div className="relative z-20 mx-auto flex max-w-[920px] flex-col items-center px-4 pt-2 text-center sm:px-6 sm:pt-3">
+      {/* Centered Collection Header: Clean Title, Animated More/Less Subtitle & Minimal Curated/Shuffle Strip */}
+      <div className="relative z-20 mx-auto flex max-w-[820px] flex-col items-center px-4 pt-2 text-center sm:px-6 sm:pt-3">
         <h2
-          className={`font-display text-[clamp(1.38rem,5.2vw,1.9rem)] uppercase leading-[1.04] tracking-[0.02em] sm:text-[clamp(1.75rem,2.6vw,2.55rem)] min-[900px]:whitespace-nowrap ${
+          className={`font-display text-[clamp(1.38rem,5.2vw,1.9rem)] uppercase leading-[1.04] tracking-[0.02em] sm:text-[clamp(1.75rem,2.6vw,2.5rem)] min-[900px]:whitespace-nowrap ${
             isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
           }`}
         >
           {theme.name}
         </h2>
 
-        <p
+        <div
           ref={descRef}
-          className={`mt-1 max-w-[600px] text-[12px] leading-relaxed sm:mt-1.5 sm:text-[13px] ${
-            isDark ? "text-[var(--ivory-50)]/64" : "text-[#2A0C16]/68"
+          className={`mt-1 max-w-[580px] text-[12px] leading-relaxed sm:mt-1.5 sm:text-[13px] ${
+            isDark ? "text-[var(--ivory-50)]/68" : "text-[#2A0C16]/68"
           }`}
         >
-          <span className={expanded ? "" : "line-clamp-1 sm:inline"}>{theme.tagline}</span>{" "}
-          {expanded ? <span className="mt-1 block sm:inline">{preferenceTheme.description} </span> : null}
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className={`text-[11px] underline underline-offset-4 sm:ml-1.5 sm:text-inherit ${
-              isDark
-                ? "decoration-[var(--gold-400)]/60 hover:text-[var(--gold-300)]"
-                : "decoration-[#B88B44] hover:text-[#7A5E35]"
-            }`}
-          >
-            {expanded ? "Less" : "More +"}
-          </button>
-        </p>
+          <p className="inline">
+            <span>{theme.tagline}</span>{" "}
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              className={`ml-1 inline-flex cursor-pointer items-center gap-0.5 text-[11px] underline underline-offset-4 transition-colors sm:text-inherit ${
+                isDark
+                  ? "decoration-[var(--gold-400)]/60 text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
+                  : "decoration-[#B88B44] text-[#7A5E35] hover:text-[#2A0C16]"
+              }`}
+            >
+              <span>{expanded ? "Less" : "More +"}</span>
+            </button>
+          </p>
 
-        {/* Quiet Hairline Utility Strip: Curated | Shuffle | Upload */}
-        <div
-          ref={controlsRef}
-          className="mt-2.5 flex flex-col items-center gap-1.5 sm:mt-3"
-        >
+          {/* Smooth CSS Grid accordion between More + and Less */}
           <div
-            className={`inline-flex max-w-full flex-nowrap items-center justify-center gap-1 rounded-full border px-1.5 py-0.5 sm:gap-1.5 sm:px-2 sm:py-1 ${
+            className={`grid transition-[grid-template-rows,opacity,margin] ${
+              isReduced ? "duration-0" : "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            } ${expanded ? "mt-1.5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0"}`}
+          >
+            <div className="overflow-hidden">
+              <p className="pb-0.5 text-[12px] leading-relaxed opacity-90 sm:text-[12.5px]">
+                {preferenceTheme.description}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Minimal Curated | Shuffle Pill (picture uploading lives directly on artwork elements inside the 3D studio) */}
+        <div ref={controlsRef} className="mt-2.5 flex items-center justify-center sm:mt-3">
+          <div
+            role="group"
+            aria-label="Template mode"
+            className={`inline-flex items-center gap-0.5 rounded-full border p-0.5 sm:gap-1 sm:p-1 ${
               isDark
                 ? "border-[var(--gold-400)]/20 bg-[rgb(24_3_9_/_0.35)]"
                 : "border-[#D6C9B6] bg-white/65"
             }`}
           >
-            <div
-              role="group"
-              aria-label="Template mode"
-              className="inline-flex items-center gap-0.5 sm:gap-1"
-            >
-              <button
-                type="button"
-                aria-pressed={templateMode === "curated"}
-                onClick={handleSelectCurated}
-                className={`font-micro whitespace-nowrap rounded-full px-2.5 py-1 text-[9.5px] tracking-[0.12em] uppercase transition-colors sm:px-3.5 sm:py-1.5 sm:text-[11px] sm:tracking-[0.14em] ${
-                  templateMode === "curated"
-                    ? isDark
-                      ? "bg-[var(--gold-400)] text-[var(--burgundy-950)]"
-                      : "bg-[#2A0C16] text-[#FAF9F6]"
-                    : isDark
-                      ? "text-[var(--ivory-50)]/78 hover:text-[var(--ivory-50)]"
-                      : "text-[#2A0C16]/72 hover:text-[#2A0C16]"
-                }`}
-              >
-                Curated
-              </button>
-              <button
-                type="button"
-                aria-pressed={templateMode === "random"}
-                aria-label="Shuffle Random"
-                onClick={handleShuffleRandom}
-                className={`font-micro whitespace-nowrap rounded-full px-2.5 py-1 text-[9.5px] tracking-[0.12em] uppercase transition-colors sm:px-3.5 sm:py-1.5 sm:text-[11px] sm:tracking-[0.14em] ${
-                  templateMode === "random"
-                    ? isDark
-                      ? "bg-[var(--gold-400)] text-[var(--burgundy-950)]"
-                      : "bg-[#2A0C16] text-[#FAF9F6]"
-                    : isDark
-                      ? "text-[var(--ivory-50)]/78 hover:text-[var(--ivory-50)]"
-                      : "text-[#2A0C16]/72 hover:text-[#2A0C16]"
-                }`}
-              >
-                Shuffle<span className="hidden sm:inline"> Random</span>
-              </button>
-            </div>
-
-            <span
-              aria-hidden="true"
-              className={`mx-0.5 h-3.5 w-px shrink-0 sm:mx-1 sm:h-4 ${
-                isDark
-                  ? "bg-[color-mix(in_srgb,var(--gold-400)_30%,transparent)]"
-                  : "bg-[#D9CEBE]"
-              }`}
-            />
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                void handleUploadChange(e);
-              }}
-              aria-label="Upload picture for room frame"
-              className="sr-only"
-            />
             <button
               type="button"
-              disabled={uploading}
-              aria-label="Upload picture"
-              onClick={() => fileInputRef.current?.click()}
-              className={`font-micro inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-1 text-[9.5px] tracking-[0.12em] uppercase transition-colors disabled:opacity-60 sm:gap-1.5 sm:px-3.5 sm:py-1.5 sm:text-[11px] sm:tracking-[0.14em] ${
-                isDark
-                  ? "border-[color-mix(in_srgb,var(--gold-400)_48%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
-                  : "border-[#B88B44]/55 text-[#6E4F22] hover:bg-[#EFE7D8]"
+              aria-pressed={templateMode === "curated"}
+              onClick={handleSelectCurated}
+              className={`font-micro cursor-pointer whitespace-nowrap rounded-full px-3 py-1 text-[9.5px] tracking-[0.14em] uppercase transition-colors sm:px-3.5 sm:text-[10.5px] ${
+                templateMode === "curated"
+                  ? isDark
+                    ? "bg-[var(--gold-400)] text-[var(--burgundy-950)]"
+                    : "bg-[#2A0C16] text-[#FAF9F6]"
+                  : isDark
+                    ? "text-[var(--ivory-50)]/72 hover:text-[var(--ivory-50)]"
+                    : "text-[#2A0C16]/72 hover:text-[#2A0C16]"
               }`}
             >
-              {customArtUrl ? (
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full ${isDark ? "bg-[var(--gold-300)]" : "bg-[#8B6A3E]"}`}
-                />
-              ) : null}
-              <span>
-                {uploading ? "Uploading…" : (
-                  <>
-                    Upload<span className="hidden sm:inline"> picture</span>
-                  </>
-                )}
-              </span>
+              Curated
             </button>
-
-            {customArtUrl ? (
-              <button
-                type="button"
-                aria-label="Clear uploaded photo"
-                onClick={handleClearPhoto}
-                className={`font-micro inline-flex items-center whitespace-nowrap rounded-full px-2 py-1 text-[9.5px] tracking-[0.1em] uppercase transition-colors sm:px-3 sm:py-1.5 sm:text-[10px] ${
-                  isDark
-                    ? "bg-[var(--burgundy-800)]/90 text-[var(--ivory-50)]/85 hover:bg-[var(--burgundy-700)] hover:text-[var(--ivory-50)]"
-                    : "bg-[#EFE7D8] text-[#2A0C16] hover:bg-[#E2D6C2]"
-                }`}
-              >
-                ×<span className="hidden sm:inline"> Clear photo</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              aria-pressed={templateMode === "random"}
+              aria-label="Shuffle Random"
+              onClick={handleShuffleRandom}
+              className={`font-micro cursor-pointer whitespace-nowrap rounded-full px-3 py-1 text-[9.5px] tracking-[0.14em] uppercase transition-colors sm:px-3.5 sm:text-[10.5px] ${
+                templateMode === "random"
+                  ? isDark
+                    ? "bg-[var(--gold-400)] text-[var(--burgundy-950)]"
+                    : "bg-[#2A0C16] text-[#FAF9F6]"
+                  : isDark
+                    ? "text-[var(--ivory-50)]/72 hover:text-[var(--ivory-50)]"
+                    : "text-[#2A0C16]/72 hover:text-[#2A0C16]"
+              }`}
+            >
+              Shuffle
+            </button>
           </div>
-
-          {uploadError ? (
-            <p role="alert" className={`text-[11px] ${isDark ? "text-[var(--gold-300)]" : "text-[#8B1A2B]"}`}>
-              {uploadError}
-            </p>
-          ) : null}
         </div>
       </div>
 
       {view === "list" ? (
+        /* Refined Mobile-Only Editorial List View */
         <div
           ref={listClothRef}
           data-lenis-prevent
           onWheel={(e) => e.stopPropagation()}
-          className="no-scrollbar mx-auto mt-6 h-[calc(100svh-290px)] max-w-3xl overflow-y-auto overscroll-contain px-4 pb-24 sm:mt-8 sm:h-[calc(100vh-330px)] sm:px-5 sm:pb-16"
+          className="no-scrollbar mx-auto mt-4 h-[calc(100svh-245px)] max-w-xl overflow-y-auto overscroll-contain px-4 pb-24 sm:hidden"
         >
           <ClothCurveDivider
             pathRef={listCurvePathRef}
             className={isDark ? "text-[var(--gold-400)]" : "text-[#9A7844]"}
           />
           <ul
-            className={`divide-y border-b ${
+            className={`divide-y ${
               isDark
-                ? "divide-[color-mix(in_srgb,var(--gold-400)_25%,transparent)] border-[color-mix(in_srgb,var(--gold-400)_25%,transparent)]"
-                : "divide-[#E3DACB] border-[#E3DACB]"
+                ? "divide-[var(--gold-400)]/16"
+                : "divide-[#E3DACB]"
             }`}
           >
-            {templates.map((look, idx) => (
-              <li
-                key={look.id}
-                style={
-                  isReduced
-                    ? undefined
-                    : {
-                        transform: `translate3d(0, calc(var(--cloth-bend, 0) * -10px), 0) perspective(900px) rotateX(calc(var(--cloth-bend, 0) * 2.2deg))`,
-                        willChange: "transform",
-                      }
-                }
-                className={`flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center ${
-                  idx === activeIdx
-                    ? isDark
-                      ? "bg-[var(--burgundy-800)]/35 -mx-3 rounded-xl px-3"
-                      : "-mx-3 rounded-xl border border-[#DFD6C7] bg-white/85 px-3 shadow-[0_6px_16px_rgba(42,12,22,0.06)]"
-                    : ""
-                }`}
-              >
-                <div className="flex items-center gap-4">
-                  <span className={`font-micro tabular-nums ${isDark ? "text-[var(--gold-300)]" : "text-[#7A5E35]"}`}>
-                    {String(idx + 1).padStart(2, "0")}
-                  </span>
-                  <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-[4px] border border-black/15 p-0.5 shadow-sm">
-                    <div className="h-full w-full overflow-hidden rounded-[2px]">
-                      <RoomVignette
-                        themeId={theme.id}
-                        motif={look.motif}
-                        accentHex={look.accentHex}
-                        secondaryHex={look.secondaryHex}
-                        washHex={look.washHex}
-                        darkCanvas={look.darkCanvas}
-                        imageSrc={look.imageSrc}
-                        imagePosition={look.imagePosition}
-                        customArtUrl={customArtUrl}
-                        variant={idx}
-                      />
-                    </div>
+            {templates.map((look, idx) => {
+              const rowContent = (
+                <>
+                  <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-lg border border-black/15 bg-black/10">
+                    <RoomVignette
+                      themeId={theme.id}
+                      motif={look.motif}
+                      accentHex={look.accentHex}
+                      secondaryHex={look.secondaryHex}
+                      washHex={look.washHex}
+                      darkCanvas={look.darkCanvas}
+                      imageSrc={look.imageSrc}
+                      imagePosition={look.imagePosition}
+                      variant={idx}
+                    />
                   </div>
-                  <span
-                    className={`h-3.5 w-3.5 shrink-0 rounded-full border ${
-                      isDark ? "border-[var(--ivory-50)]/30" : "border-black/15"
-                    }`}
-                    style={{ backgroundColor: look.accentHex }}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className={`font-display text-xl ${isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`font-mono text-[9.5px] tabular-nums tracking-[0.16em] ${
+                          isDark ? "text-[var(--gold-300)]" : "text-[#7A5E35]"
+                        }`}
+                      >
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20"
+                        style={{ backgroundColor: look.accentHex }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`font-mono text-[9px] tracking-[0.16em] uppercase opacity-60 ${
+                          isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
+                        }`}
+                      >
+                        {look.mode === "renter" ? "RENT" : "OWN"}
+                      </span>
+                    </div>
+                    <p
+                      className={`font-display mt-0.5 truncate text-[1.2rem] leading-tight ${
+                        isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]"
+                      }`}
+                    >
                       {look.label}
                     </p>
-                    <p className={`text-xs ${isDark ? "text-[var(--ivory-50)]/75" : "text-[#2A0C16]/72"}`}>
-                      {look.subtitle} · {look.mode === "renter" ? "RENT" : "OWN"}
+                    <p
+                      className={`mt-0.5 truncate text-[11.5px] ${
+                        isDark ? "text-[var(--ivory-50)]/65" : "text-[#2A0C16]/68"
+                      }`}
+                    >
+                      {look.subtitle}
                     </p>
                   </div>
-                </div>
-                {onSelectSpace ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectSpace({ themeId: theme.id, accentHex: look.accentHex })}
-                    className={`inline-flex min-h-[40px] cursor-pointer items-center rounded-full border px-4 text-xs transition-colors ${
-                      isDark
-                        ? "border-[color-mix(in_srgb,var(--gold-400)_60%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
-                        : "border-[#B88B44]/55 text-[#5E411A] hover:bg-[#EFE7D8]"
+                  <span
+                    aria-hidden="true"
+                    className={`shrink-0 font-mono text-sm ${
+                      isDark ? "text-[var(--gold-300)]" : "text-[#7A5E35]"
                     }`}
                   >
-                    Load in 3D →
-                  </button>
-                ) : (
-                  <Link
-                    href={`/visualise#theme=${encodeURIComponent(theme.id)}&accent=${encodeURIComponent(look.accentHex)}`}
-                    className={`inline-flex min-h-[40px] items-center rounded-full border px-4 text-xs transition-colors ${
-                      isDark
-                        ? "border-[color-mix(in_srgb,var(--gold-400)_60%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
-                        : "border-[#B88B44]/55 text-[#5E411A] hover:bg-[#EFE7D8]"
-                    }`}
-                  >
-                    Open in 3D →
-                  </Link>
-                )}
-              </li>
-            ))}
+                    →
+                  </span>
+                </>
+              );
+
+              return (
+                <li
+                  key={look.id}
+                  style={
+                    isReduced
+                      ? undefined
+                      : {
+                          transform: `translate3d(0, calc(var(--cloth-bend, 0) * -8px), 0)`,
+                          willChange: "transform",
+                        }
+                  }
+                >
+                  {onSelectSpace ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSpace({ themeId: theme.id, accentHex: look.accentHex })}
+                      className={`flex w-full cursor-pointer items-center gap-3.5 py-3.5 text-left transition-colors ${
+                        idx === activeIdx
+                          ? isDark
+                            ? "bg-[var(--burgundy-800)]/30 -mx-2 rounded-xl px-2"
+                            : "-mx-2 rounded-xl bg-white/75 px-2"
+                          : ""
+                      }`}
+                    >
+                      {rowContent}
+                    </button>
+                  ) : (
+                    <Link
+                      href={`/visualise#theme=${encodeURIComponent(theme.id)}&accent=${encodeURIComponent(look.accentHex)}`}
+                      className={`flex w-full items-center gap-3.5 py-3.5 text-left transition-colors ${
+                        idx === activeIdx
+                          ? isDark
+                            ? "bg-[var(--burgundy-800)]/30 -mx-2 rounded-xl px-2"
+                            : "-mx-2 rounded-xl bg-white/75 px-2"
+                          : ""
+                      }`}
+                    >
+                      {rowContent}
+                    </Link>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : (
@@ -1197,7 +1138,6 @@ export function CollectionLineStage({
                         darkCanvas={look.darkCanvas}
                         imageSrc={look.imageSrc}
                         imagePosition={look.imagePosition}
-                        customArtUrl={customArtUrl}
                         variant={idx}
                       />
                       {/* Soft angled archival satin print sheen */}

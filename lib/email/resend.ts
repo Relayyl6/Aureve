@@ -29,14 +29,40 @@ export type ConsultationEmailCustomArtwork = {
   src: string;
 };
 
+export type ConsultationEmailAiDossier = {
+  source: "ai" | "deterministic";
+  text: string;
+};
+
 export type ConsultationEmailStudioSpec = {
   roomName?: string;
+  houseType?: string;
+  dimsLabel?: string;
   themeName?: string;
   mode?: "owner" | "renter";
   lightingLabel?: string;
+  lightingDetail?: string;
   choiceCount?: number;
   preferences?: string[];
   highlights?: Array<{ label: string; value: string; swatchHex?: string }>;
+  surfaces?: Array<{ surface: string; material: string; colorHex?: string; pattern?: string }>;
+  openings?: Array<{ kind: string; wall: string; sizeLabel: string }>;
+  placedElements?: Array<{
+    label: string;
+    category: string;
+    zone: string;
+    facing: string;
+    dimsLabel: string;
+    finishSummary: string;
+    isCustomAi?: boolean;
+    hasCustomArt?: boolean;
+  }>;
+  changesMade?: Array<{ item: string; area: string; detail: string }>;
+  captureBreakdown?: {
+    totalViews: number;
+    categories: string;
+    viewLabels: string[];
+  };
   studioNotes?: string;
 };
 
@@ -52,6 +78,7 @@ export type ConsultationEmailPayload = {
   designUrl?: string;
   roomBrief?: ConsultationEmailRoomBrief;
   studioSpec?: ConsultationEmailStudioSpec;
+  aiDossier?: ConsultationEmailAiDossier;
   previewImages?: ConsultationEmailPreviewImage[];
   customArtwork?: ConsultationEmailCustomArtwork;
 };
@@ -138,9 +165,11 @@ function buildOwnerEmailHtml(
     const spec = payload.studioSpec;
     const summaryBits = [
       spec.roomName,
+      spec.houseType,
+      spec.dimsLabel,
       spec.themeName,
       spec.mode === "renter" ? "Renter mode" : spec.mode === "owner" ? "Owner mode" : null,
-      spec.lightingLabel ? `${spec.lightingLabel} lighting` : null,
+      spec.lightingDetail ?? (spec.lightingLabel ? `${spec.lightingLabel} lighting` : null),
       typeof spec.choiceCount === "number" && spec.choiceCount > 0
         ? `${spec.choiceCount} configured choices`
         : null,
@@ -165,6 +194,86 @@ function buildOwnerEmailHtml(
             .join("")}</table>`
         : "";
 
+    const changesHtml =
+      spec.changesMade && spec.changesMade.length > 0
+        ? `
+          <div style="margin-top:16px;padding:14px 16px;background:#FBF7EF;border-left:3px solid #C5A059;border-radius:6px;">
+            <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
+              CLIENT CHANGES &amp; BESPOKE CUSTOMISATIONS (${spec.changesMade.length})
+            </p>
+            <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.6;color:#2A0C16;">
+              ${spec.changesMade
+                .map(
+                  (c) =>
+                    `<li style="margin-bottom:4px;"><strong>${escapeHtml(c.item)}</strong> <span style="color:#7A5E35;">(${escapeHtml(c.area)})</span> — ${escapeHtml(c.detail)}</li>`,
+                )
+                .join("")}
+            </ul>
+          </div>
+        `
+        : "";
+
+    const elementsTableHtml =
+      spec.placedElements && spec.placedElements.length > 0
+        ? `
+          <div style="margin-top:18px;">
+            <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
+              ROOM ELEMENTS, PLACEMENT &amp; DIRECTION SCHEDULE (${spec.placedElements.length})
+            </p>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="6" border="0" style="border-collapse:collapse;font-size:12px;">
+              <thead>
+                <tr style="background:#F7F2E9;color:#5E4D52;text-align:left;font-family:monospace;font-size:10px;text-transform:uppercase;">
+                  <th style="border-bottom:1px solid #E3DACB;">Element</th>
+                  <th style="border-bottom:1px solid #E3DACB;">Zone &amp; Direction</th>
+                  <th style="border-bottom:1px solid #E3DACB;">Size &amp; Finishes</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${spec.placedElements
+                  .map(
+                    (el) => `
+                  <tr>
+                    <td style="border-bottom:1px solid #EFE8DC;color:#180A0F;vertical-align:top;">
+                      <strong>${escapeHtml(el.label)}</strong>
+                      ${el.isCustomAi ? `<span style="display:inline-block;margin-left:4px;padding:1px 5px;background:#4A0E1E;color:#FAF9F6;border-radius:4px;font-size:9px;font-family:monospace;">AI BUILT</span>` : ""}
+                      ${el.hasCustomArt ? `<span style="display:inline-block;margin-left:4px;padding:1px 5px;background:#C5A059;color:#180A0F;border-radius:4px;font-size:9px;font-family:monospace;">CUSTOM ART</span>` : ""}
+                    </td>
+                    <td style="border-bottom:1px solid #EFE8DC;color:#3E2A30;vertical-align:top;">
+                      ${escapeHtml(el.zone)}<br/><span style="color:#7A5E35;font-size:11px;">${escapeHtml(el.facing)}</span>
+                    </td>
+                    <td style="border-bottom:1px solid #EFE8DC;color:#3E2A30;vertical-align:top;">
+                      ${escapeHtml(el.dimsLabel)}${el.finishSummary ? `<br/><span style="color:#5E4D52;font-size:11px;">${escapeHtml(el.finishSummary)}</span>` : ""}
+                    </td>
+                  </tr>`,
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        `
+        : "";
+
+    const captureLogHtml =
+      spec.captureBreakdown && spec.captureBreakdown.totalViews > 0
+        ? `
+          <div style="margin-top:16px;padding:14px 16px;background:#FAF7F2;border:1px solid #E5DDD0;border-radius:8px;">
+            <p style="margin:0 0 6px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
+              MULTI-ANGLE 3D STUDIO CAPTURE LOG (${spec.captureBreakdown.totalViews} VIEWS)
+            </p>
+            <p style="margin:0;font-size:12.5px;color:#2A0C16;">
+              <strong>Coverage:</strong> ${escapeHtml(spec.captureBreakdown.categories || `${spec.captureBreakdown.totalViews} studio views`)}
+            </p>
+            ${
+              spec.captureBreakdown.viewLabels.length > 0
+                ? `<p style="margin:6px 0 0;font-size:11px;line-height:1.55;color:#5E4D52;">
+                    <strong>Captured Angles:</strong> ${escapeHtml(spec.captureBreakdown.viewLabels.join(" · "))}
+                  </p>`
+                : ""
+            }
+          </div>
+        `
+        : "";
+
     const prefsHtml =
       spec.preferences && spec.preferences.length > 0
         ? `<p style="margin:12px 0 0;font-size:12.5px;color:#4A0E1E;"><strong>Client Preferences:</strong> ${escapeHtml(spec.preferences.join(" · "))}</p>`
@@ -174,11 +283,19 @@ function buildOwnerEmailHtml(
       ? `<p style="margin:10px 0 0;font-size:13px;line-height:1.6;color:#2C1A20;"><strong>Studio Notes:</strong> ${escapeHtml(spec.studioNotes)}</p>`
       : "";
 
-    if (summaryBits.length > 0 || highlightsRows || prefsHtml || notesHtml) {
+    if (
+      summaryBits.length > 0 ||
+      highlightsRows ||
+      changesHtml ||
+      elementsTableHtml ||
+      captureLogHtml ||
+      prefsHtml ||
+      notesHtml
+    ) {
       studioSpecHtml = `
         <div style="margin:22px 0;padding:18px 20px;background:#FFFFFF;border:1px solid #E3DACB;border-radius:12px;">
           <p style="margin:0 0 6px;font-size:10px;letter-spacing:0.18em;text-transform:uppercase;color:#7A5E35;font-family:monospace;">
-            3D STUDIO SPECIFICATION &amp; FINISHES
+            3D STUDIO SPECIFICATION, CHANGES &amp; SPATIAL DIRECTION
           </p>
           ${
             summaryBits.length > 0
@@ -186,12 +303,28 @@ function buildOwnerEmailHtml(
               : ""
           }
           ${highlightsRows}
+          ${changesHtml}
+          ${elementsTableHtml}
+          ${captureLogHtml}
           ${prefsHtml}
           ${notesHtml}
         </div>
       `;
     }
   }
+
+  const aiDossierHtml = payload.aiDossier?.text
+    ? `
+      <div style="margin:24px 0;padding:20px 22px;background:#260A14;color:#FAF9F6;border-radius:12px;border:1px solid #592637;">
+        <p style="margin:0 0 8px;font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#E3C27A;font-family:monospace;">
+          ${payload.aiDossier.source === "ai" ? "AI ARCHITECTURAL DIRECTOR'S BRIEF" : "STUDIO ARCHITECTURAL SUMMARY"}
+        </p>
+        <div style="margin:0;font-size:13.5px;line-height:1.7;color:#F3ECE2;">
+          ${escapeHtml(payload.aiDossier.text).replace(/\n/g, "<br/>")}
+        </div>
+      </div>
+    `
+    : "";
 
   const galleryRows: string[] = [];
   for (let i = 0; i < inlineCids.length; i += 2) {
@@ -275,6 +408,7 @@ function buildOwnerEmailHtml(
             }
           </table>
 
+          ${aiDossierHtml}
           ${galleryHtml}
           ${roomBriefHtml}
           ${studioSpecHtml}
@@ -344,25 +478,87 @@ function buildPlainTextDossier(payload: ConsultationEmailPayload): string {
   if (payload.designUrl) {
     lines.push(`3D Room Share Link: ${payload.designUrl}`);
   }
+  if (payload.aiDossier?.text) {
+    lines.push(
+      "",
+      payload.aiDossier.source === "ai"
+        ? "AI ARCHITECTURAL DIRECTOR'S BRIEF"
+        : "STUDIO ARCHITECTURAL SUMMARY",
+      "--------------------------------------------------",
+      payload.aiDossier.text,
+    );
+  }
   if (payload.studioSpec) {
     const s = payload.studioSpec;
     lines.push("", "3D STUDIO SPECIFICATION");
     if (s.roomName) lines.push(`Room: ${s.roomName}`);
+    if (s.houseType) lines.push(`House Type: ${s.houseType}`);
+    if (s.dimsLabel) lines.push(`Dimensions: ${s.dimsLabel}`);
     if (s.themeName) lines.push(`Direction / Theme: ${s.themeName}`);
     if (s.mode) lines.push(`Mode: ${s.mode === "renter" ? "Renter" : "Owner"}`);
-    if (s.lightingLabel) lines.push(`Lighting: ${s.lightingLabel}`);
+    if (s.lightingDetail || s.lightingLabel) {
+      lines.push(`Lighting: ${s.lightingDetail ?? s.lightingLabel}`);
+    }
     if (typeof s.choiceCount === "number") lines.push(`Configured Choices: ${s.choiceCount}`);
     if (s.preferences && s.preferences.length > 0) {
       lines.push(`Preferences: ${s.preferences.join(", ")}`);
     }
+    if (s.surfaces && s.surfaces.length > 0) {
+      lines.push("", "ARCHITECTURAL SURFACES:");
+      for (const surf of s.surfaces) {
+        lines.push(
+          `  - ${surf.surface}: ${surf.material}${surf.colorHex ? ` (${surf.colorHex})` : ""}${
+            surf.pattern ? ` · ${surf.pattern}` : ""
+          }`,
+        );
+      }
+    }
+    if (s.openings && s.openings.length > 0) {
+      lines.push("", "ARCHITECTURAL OPENINGS:");
+      for (const op of s.openings) {
+        lines.push(`  - ${op.kind} on ${op.wall} wall (${op.sizeLabel})`);
+      }
+    }
+    if (s.changesMade && s.changesMade.length > 0) {
+      lines.push("", `CLIENT CHANGES & CUSTOMISATIONS (${s.changesMade.length}):`);
+      for (const c of s.changesMade) {
+        lines.push(`  • ${c.item} [${c.area}]: ${c.detail}`);
+      }
+    }
+    if (s.placedElements && s.placedElements.length > 0) {
+      lines.push("", `PLACED ELEMENTS, SPATIAL ZONE & DIRECTION (${s.placedElements.length}):`);
+      for (const el of s.placedElements) {
+        const flags = [
+          el.isCustomAi ? "AI-Built" : null,
+          el.hasCustomArt ? "Custom Client Art" : null,
+        ]
+          .filter(Boolean)
+          .join(", ");
+        lines.push(
+          `  • ${el.label}${flags ? ` [${flags}]` : ""} — Zone: ${el.zone} | ${el.facing} | Size: ${el.dimsLabel}${
+            el.finishSummary ? ` | Finishes: ${el.finishSummary}` : ""
+          }`,
+        );
+      }
+    }
+    if (s.captureBreakdown && s.captureBreakdown.totalViews > 0) {
+      lines.push(
+        "",
+        `MULTI-ANGLE 3D STUDIO CAPTURE PACKAGE (${s.captureBreakdown.totalViews} VIEWS):`,
+        `  Categories: ${s.captureBreakdown.categories}`,
+      );
+      if (s.captureBreakdown.viewLabels.length > 0) {
+        lines.push(`  Captured Viewpoints: ${s.captureBreakdown.viewLabels.join(" | ")}`);
+      }
+    }
     if (s.highlights && s.highlights.length > 0) {
-      lines.push("Key Finishes & Furniture:");
+      lines.push("", "KEY FINISHES & FURNITURE HIGHLIGHTS:");
       for (const h of s.highlights) {
         lines.push(`  - ${h.label}: ${h.value}${h.swatchHex ? ` (${h.swatchHex})` : ""}`);
       }
     }
     if (s.studioNotes) {
-      lines.push(`Studio Notes: ${s.studioNotes}`);
+      lines.push("", `Studio Notes: ${s.studioNotes}`);
     }
   }
   if (payload.roomBrief) {

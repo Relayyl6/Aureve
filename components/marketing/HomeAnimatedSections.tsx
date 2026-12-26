@@ -310,7 +310,7 @@ export function HomeAnimatedSections() {
 
       if (statementGroupRef.current && stripGroupRef.current) {
         const stripH = stripGroupRef.current.offsetHeight || 220;
-        const centerOffsetY = (1 - easedStrip) * (stripH * 0.52);
+        const centerOffsetY = (1 - easedStrip) * Math.min(185, stripH * 0.46);
         statementGroupRef.current.style.transform = `translate3d(0, ${centerOffsetY.toFixed(1)}px, 0)`;
       }
 
@@ -363,8 +363,8 @@ export function HomeAnimatedSections() {
       >
         <div
           className={`${
-            isReduced ? "" : "sticky top-0 h-[100svh]"
-          } flex w-full flex-col justify-center overflow-hidden px-5 pt-16 pb-6 sm:px-8 sm:pt-20 sm:pb-8`}
+            isReduced ? "" : "sticky top-0 min-h-[100svh] lg:h-[100svh]"
+          } flex w-full flex-col justify-center px-5 pt-20 pb-10 sm:px-8 sm:pt-20 sm:pb-8 lg:overflow-hidden`}
         >
           <div className="mx-auto flex w-full max-w-[1380px] flex-col items-center">
             {/* Centered Luxury Serif Statement (max-w-4xl) with transparent cycling furniture silhouettes & stretched O's */}
@@ -399,7 +399,7 @@ export function HomeAnimatedSections() {
               </h2>
             </div>
 
-            {/* 5-Piece Liquid-Glass Edge Furniture Showcase Strip — fades & rises in after statement hue sweep */}
+            {/* 5-Piece Liquid-Glass Edge Furniture Showcase — grid-cols-2 lower down on mobile, 5-column strip on desktop */}
             <div
               ref={stripGroupRef}
               style={
@@ -407,25 +407,31 @@ export function HomeAnimatedSections() {
                   ? undefined
                   : { opacity: 0, transform: "translate3d(0, 44px, 0)", pointerEvents: "none" }
               }
-              className="mt-7 w-full will-change-transform sm:mt-10"
+              className="mt-16 w-full will-change-transform sm:mt-14 lg:mt-10"
             >
-              <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pt-1 pb-4 lg:mx-0 lg:grid lg:grid-cols-5 lg:gap-4 lg:overflow-visible lg:px-0 lg:pt-1 lg:pb-4">
-                {FURNITURE_SHOWCASE.map((item) => (
+              <div className="grid grid-cols-2 gap-3 pt-1 pb-4 sm:gap-3.5 lg:grid-cols-5 lg:gap-4">
+                {FURNITURE_SHOWCASE.map((item, idx) => (
                   <div
                     key={item.index}
-                    className="w-[58vw] max-w-[215px] shrink-0 snap-start lg:w-auto lg:max-w-none"
+                    className={idx === FURNITURE_SHOWCASE.length - 1 ? "col-span-2 lg:col-span-1" : ""}
                   >
                     <Link
                       href={item.href}
-                      className="glass-rim-card group relative flex h-full flex-col justify-between overflow-hidden rounded-[20px] p-3.5 sm:p-4"
+                      className="glass-rim-card group relative flex h-full flex-col justify-between overflow-hidden rounded-[18px] p-3 sm:rounded-[20px] sm:p-4"
                     >
                       <div className="flex items-center justify-end">
-                        <span className="font-mono text-[10.5px] tracking-[0.14em] tabular-nums text-[var(--text-muted)] transition-colors duration-300 group-hover:text-[var(--text-accent)]">
+                        <span className="font-mono text-[10px] tracking-[0.14em] tabular-nums text-[var(--text-muted)] transition-colors duration-300 group-hover:text-[var(--text-accent)] sm:text-[10.5px]">
                           {item.index}
                         </span>
                       </div>
 
-                      <div className="relative my-3 flex aspect-[16/10] w-full items-center justify-center overflow-hidden sm:my-4">
+                      <div
+                        className={`relative my-2 flex w-full items-center justify-center overflow-hidden sm:my-3.5 ${
+                          idx === FURNITURE_SHOWCASE.length - 1
+                            ? "aspect-[21/8] lg:aspect-[16/10]"
+                            : "aspect-[16/10]"
+                        }`}
+                      >
                         <img
                           src={item.imageSrc}
                           alt={item.imageAlt}
@@ -483,35 +489,33 @@ export function HomeAnimatedSections() {
             aria-hidden="true"
           />
 
-          {/* Single Quiet Masthead + One-Line Studio Note (no stacked double headers) */}
+          {/* Swapped Editorial Masthead: Studio Note on Left, Right-Aligned Monumental ABOUT AURÉVE on Right */}
           <div className="grid grid-cols-1 gap-6 md:grid-cols-12 md:items-end md:gap-8">
-            <div className="md:col-span-7">
+            <div className="order-2 md:order-1 md:col-span-5 md:pb-2">
               <p className="font-mono text-[10px] tracking-[0.22em] uppercase text-[var(--text-accent)]">
                 The Atelier
               </p>
-              <div className="mt-2 overflow-hidden pb-1">
-                <m.h2
-                  id="about-aureve-heading"
-                  initial={isReduced ? false : { opacity: 0, y: "50%" }}
-                  whileInView={{ opacity: 1, y: "0%" }}
-                  viewport={VIEWPORT_ONCE}
-                  transition={{ duration: isReduced ? 0 : 0.7, ease: EDITORIAL_EASE }}
-                  className="font-display text-[clamp(2.5rem,7vw,5.8rem)] leading-[0.98] font-normal tracking-[-0.025em] whitespace-nowrap uppercase"
-                >
-                  <span className="text-[var(--text-primary)]">ABOUT </span>
-                  <span className="text-[#5C3B28] [[data-appearance=burgundy]_&]:text-[var(--gold-300)]">
-                    AURÉVE
-                  </span>
-                </m.h2>
-              </div>
-            </div>
-
-            <div className="md:col-span-5 md:pb-2">
-              <p className="max-w-[44ch] text-[14.5px] leading-[1.7] text-[var(--text-secondary)]">
+              <p className="mt-3 max-w-[44ch] text-[14.5px] leading-[1.7] text-[var(--text-secondary)]">
                 Spaces shaped by identity, not templates. Grounded in formal interior design
                 training, we compose personality-driven rooms inspired by film, music, sport,
                 anime, and heritage.
               </p>
+            </div>
+
+            <div className="order-1 overflow-hidden pb-1 md:order-2 md:col-span-7 md:text-right">
+              <m.h2
+                id="about-aureve-heading"
+                initial={isReduced ? false : { opacity: 0, y: "50%" }}
+                whileInView={{ opacity: 1, y: "0%" }}
+                viewport={VIEWPORT_ONCE}
+                transition={{ duration: isReduced ? 0 : 0.7, ease: EDITORIAL_EASE }}
+                className="font-display text-[clamp(2.5rem,7vw,5.8rem)] leading-[0.98] font-normal tracking-[-0.025em] whitespace-nowrap uppercase md:text-right"
+              >
+                <span className="text-[var(--text-primary)]">ABOUT </span>
+                <span className="text-[#5C3B28] [[data-appearance=burgundy]_&]:text-[var(--gold-300)]">
+                  AURÉVE
+                </span>
+              </m.h2>
             </div>
           </div>
 

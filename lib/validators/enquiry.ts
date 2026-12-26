@@ -47,9 +47,12 @@ export const enquiryCustomArtworkSchema = z
 export const enquiryStudioSpecSchema = z
   .object({
     roomName: z.string().trim().max(80).optional(),
+    houseType: z.string().trim().max(80).optional(),
+    dimsLabel: z.string().trim().max(90).optional(),
     themeName: z.string().trim().max(100).optional(),
     mode: z.enum(["owner", "renter"]).optional(),
     lightingLabel: z.string().trim().max(60).optional(),
+    lightingDetail: z.string().trim().max(180).optional(),
     choiceCount: z.number().int().min(0).max(200).optional(),
     preferences: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
     highlights: z
@@ -63,6 +66,68 @@ export const enquiryStudioSpecSchema = z
           .strict(),
       )
       .max(16)
+      .optional(),
+    surfaces: z
+      .array(
+        z
+          .object({
+            surface: z.string().trim().min(1).max(50),
+            material: z.string().trim().min(1).max(120),
+            colorHex: z.string().trim().max(16).optional(),
+            pattern: z.string().trim().max(50).optional(),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional(),
+    openings: z
+      .array(
+        z
+          .object({
+            kind: z.string().trim().min(1).max(30),
+            wall: z.string().trim().min(1).max(30),
+            sizeLabel: z.string().trim().min(1).max(60),
+          })
+          .strict(),
+      )
+      .max(12)
+      .optional(),
+    placedElements: z
+      .array(
+        z
+          .object({
+            label: z.string().trim().min(1).max(100),
+            category: z.string().trim().min(1).max(50),
+            zone: z.string().trim().min(1).max(60),
+            facing: z.string().trim().min(1).max(60),
+            dimsLabel: z.string().trim().min(1).max(50),
+            finishSummary: z.string().trim().max(180),
+            isCustomAi: z.boolean().optional(),
+            hasCustomArt: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .max(45)
+      .optional(),
+    changesMade: z
+      .array(
+        z
+          .object({
+            item: z.string().trim().min(1).max(100),
+            area: z.string().trim().min(1).max(60),
+            detail: z.string().trim().min(1).max(180),
+          })
+          .strict(),
+      )
+      .max(40)
+      .optional(),
+    captureBreakdown: z
+      .object({
+        totalViews: z.number().int().min(0).max(100),
+        categories: z.string().trim().max(200),
+        viewLabels: z.array(z.string().trim().min(1).max(70)).max(60),
+      })
+      .strict()
       .optional(),
     studioNotes: z.string().trim().max(1200).optional(),
   })
