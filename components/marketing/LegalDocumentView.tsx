@@ -26,6 +26,57 @@ export type LegalDocumentViewProps = {
 };
 
 /**
+ * Highlights 2 balanced focal letters in an uppercase display heading with a crisp
+ * architectural horizontal rule directly beneath each letter (e.g. A & O in PRIVACY POLICY).
+ */
+function renderRuledDisplayTitle(title: string): ReactNode {
+  const words = title.trim().split(/\s+/);
+  if (words.length === 0) return title;
+
+  const pickFocalIndex = (word: string, prefer: readonly string[]): number => {
+    const upper = word.toUpperCase();
+    for (const ch of prefer) {
+      const idx = upper.indexOf(ch);
+      if (idx > 0 && idx < upper.length - 1) return idx;
+    }
+    return word.length >= 3 ? Math.floor(word.length / 2) : 0;
+  };
+
+  const firstWordIdx = 0;
+  const secondWordIdx = words.length > 1 ? words.length - 1 : -1;
+
+  return words.map((word, wIdx) => {
+    const ruledCharIdx =
+      wIdx === firstWordIdx
+        ? pickFocalIndex(word, ["A", "E", "O", "I"])
+        : wIdx === secondWordIdx
+          ? pickFocalIndex(word, ["O", "I", "E", "A"])
+          : -1;
+
+    return (
+      <span key={`${word}-${wIdx}`}>
+        {wIdx > 0 ? " " : null}
+        {ruledCharIdx >= 0 ? (
+          <>
+            {word.slice(0, ruledCharIdx)}
+            <span className="relative inline-block">
+              {word[ruledCharIdx]}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-[0.02em] -bottom-[0.05em] h-[0.046em] bg-[#8A6A3A] [[data-appearance=burgundy]_&]:bg-[#E3C27A]"
+              />
+            </span>
+            {word.slice(ruledCharIdx + 1)}
+          </>
+        ) : (
+          word
+        )}
+      </span>
+    );
+  });
+}
+
+/**
  * Shared architectural legal & editorial attribution layout inspired by Shutabug's
  * 2-column sticky numbered policy presentation, styled natively for Auréve Light Ivory
  * (default) and Dark Burgundy.
@@ -57,8 +108,8 @@ export function LegalDocumentView({
             </span>
           </div>
 
-          <h1 className="mt-4 font-display text-[clamp(2.8rem,6.5vw,5.4rem)] leading-[0.94] font-semibold tracking-[-0.025em] uppercase text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
-            {title}
+          <h1 className="mt-4 font-display text-[clamp(2.8rem,6.5vw,5.4rem)] leading-[0.98] font-semibold tracking-[-0.025em] uppercase text-[#2A0C16] [[data-appearance=burgundy]_&]:text-[#FAF9F6]">
+            {renderRuledDisplayTitle(title)}
           </h1>
 
           <div className="mt-6 max-w-[66ch] space-y-4 text-[16px] leading-[1.68] text-[#4A383E] [[data-appearance=burgundy]_&]:text-[#FAF9F6]/78">
