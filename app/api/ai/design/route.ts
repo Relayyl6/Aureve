@@ -44,6 +44,12 @@ import {
 } from "@/lib/ai/furniture-blueprints";
 import { searchCatalogForAi } from "@/lib/ai/tool-mapper";
 import { searchCatalogueVault } from "@/lib/db/catalogue-vault-db";
+import {
+  formatAiMemoryForPrompt,
+  listAiMemory,
+  recordAiMemory,
+} from "@/lib/db/ai-memory-db";
+import { USER_SESSION_COOKIE, readUserIdFromRequest } from "@/lib/db/user-session";
 import { SURFACE_MATERIALS } from "@/lib/scene/catalog";
 
 export const runtime = "nodejs";
@@ -93,6 +99,7 @@ function buildSystemPrompt(
   scene: SceneSummary,
   swapTargetObjectId?: string | null,
   attachments?: AiAttachment[],
+  memoryBlock?: string,
 ): string {
   const themeList = GALLERY_PREFERENCE_THEMES.map((t) => `${t.id} (${t.name})`).join(", ");
   const surfaceList = (Object.keys(SURFACE_MATERIALS) as Array<keyof typeof SURFACE_MATERIALS>)
@@ -207,6 +214,7 @@ function buildSystemPrompt(
     buildSiteCatalogContextSummary(),
     "",
     ARCHITECTURAL_FURNITURE_BLUEPRINTS,
+    ...(memoryBlock ? ["", memoryBlock] : []),
     "",
     "CURRENT ROOM STATE:",
     `- Room: ${scene.roomName} (id=${scene.roomId}, kind=${scene.roomKind ?? "living"}, house=${scene.houseType ?? "single-bedroom-parlour"}, ${dimsText})`,
@@ -446,8 +454,32 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const { userId, isNew } = readUserIdFromRequest(request);
   const { messages, sceneSummary, attachments, swapTargetObjectId } = parsed.data;
   const uiMessages = messages as unknown as Array<Omit<UIMessage, "id">>;
+
+  // Load cross-session SQLite memory before generating this turn
+  const priorMemory = listAiMemory(userId, { limit: 24 });
+  const memoryBlock = formatAiMemoryForPrompt(priorMemory);
+
+  // Record latest visitor prompt ONLY on fresh user turns (never duplicate on tool auto-continuations)
+  const lastMsg = uiMessages[uiMessages.length - 1];
+  if (lastMsg && lastMsg.role === "user" && Array.isArray(lastMsg.parts)) {
+    const promptText = lastMsg.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text" && typeof p.text === "string")
+      .map((p) => p.text)
+      .join(" ")
+      .trim();
+    if (promptText.length > 0) {
+      recordAiMemory(userId, {
+        designId: sceneSummary.roomId,
+        roomName: sceneSummary.roomName,
+        themeName: sceneSummary.themeId,
+        role: "user",
+        summary: promptText.slice(0, 400),
+      });
+    }
+  }
 
   try {
     const modelMessages = await convertToModelMessages(uiMessages);
@@ -473,7 +505,7 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
 
-    const systemPrompt = buildSystemPrompt(sceneSummary, swapTargetObjectId, attachments);
+    const systemPrompt = buildSystemPrompt(sceneSummary, swapTargetObjectId, attachments, memoryBlock);
     const tools = {
       // Server-executed lookup tool (searches Auréve core catalog + 130-item SQLite Archive Vault)
       search_catalog: tool({
@@ -607,6 +639,7 @@ export async function POST(request: Request): Promise<Response> {
               },
             });
 
+            let assistantReply = "";
             const uiStream = result.toUIMessageStream({
               onError: () => safeGenericError,
             });
@@ -635,8 +668,12 @@ export async function POST(request: Request): Promise<Response> {
                 if (sentStart) continue;
                 sentStart = true;
               }
-              if (
-                chunk.type === "text-delta" ||
+              if (chunk.type === "text-delta") {
+                emittedMeaningful = true;
+                if (typeof chunk.delta === "string" && assistantReply.length < 480) {
+                  assistantReply += chunk.delta;
+                }
+              } else if (
                 chunk.type === "tool-input-available" ||
                 chunk.type === "tool-input-start"
               ) {
@@ -650,6 +687,16 @@ export async function POST(request: Request): Promise<Response> {
             }
 
             if (!hitPreOutputError) {
+              const trimmedReply = assistantReply.trim();
+              if (trimmedReply.length > 0) {
+                recordAiMemory(userId, {
+                  designId: sceneSummary.roomId,
+                  roomName: sceneSummary.roomName,
+                  themeName: sceneSummary.themeId,
+                  role: "assistant",
+                  summary: trimmedReply.slice(0, 420),
+                });
+              }
               return;
             }
           } catch (err) {
@@ -665,7 +712,15 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
 
-    return createUIMessageStreamResponse({ stream });
+    const response = createUIMessageStreamResponse({ stream });
+    if (isNew) {
+      const secureFlag = process.env.NODE_ENV === "production" ? "; Secure" : "";
+      response.headers.append(
+        "Set-Cookie",
+        `${USER_SESSION_COOKIE}=${encodeURIComponent(userId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 365}${secureFlag}`,
+      );
+    }
+    return response;
   } catch (err) {
     if (err instanceof SafeAttachmentError) {
       return Response.json(

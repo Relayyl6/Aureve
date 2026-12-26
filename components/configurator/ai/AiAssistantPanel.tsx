@@ -157,6 +157,42 @@ export function AiAssistantPanel({
     Record<number, AiAttachment[]>
   >({});
   const [notConfigured, setNotConfigured] = useState(false);
+  const [memoryEntries, setMemoryEntries] = useState<
+    Array<{ id: string; roomName?: string | null; role: string; summary: string; actions?: string[] }>
+  >([]);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [clearingMemory, setClearingMemory] = useState(false);
+
+  const loadAiMemory = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ai/memory?limit=30", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        entries?: Array<{ id: string; roomName?: string | null; role: string; summary: string; actions?: string[] }>;
+      };
+      if (Array.isArray(data.entries)) setMemoryEntries(data.entries);
+    } catch {
+      // Non-fatal: AI panel works seamlessly even when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open) void loadAiMemory();
+  }, [open, loadAiMemory]);
+
+  const handleClearMemory = useCallback(async () => {
+    if (clearingMemory) return;
+    setClearingMemory(true);
+    try {
+      const res = await fetch("/api/ai/memory", { method: "DELETE" });
+      if (res.ok) {
+        setMemoryEntries([]);
+        setMemoryOpen(false);
+      }
+    } finally {
+      setClearingMemory(false);
+    }
+  }, [clearingMemory]);
   const [plansByMessageId, setPlansByMessageId] = useState<Record<string, TurnPlanCard>>({});
   const [pendingPlan, setPendingPlan] = useState<{
     steps: string[];
@@ -350,6 +386,22 @@ export function AiAssistantPanel({
               preTurnBaselineDoc,
             },
           }));
+          // Persist applied AI actions to SQLite so memory survives closed panels, reloads & other rooms
+          const curDoc = store.getState().doc;
+          void fetch("/api/ai/memory", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              designId: curDoc.id,
+              roomName: curDoc.room.name,
+              themeName: curDoc.themeId,
+              role: "action",
+              summary: steps.join(" · ").slice(0, 460),
+              actions: steps.slice(0, 16),
+            }),
+          })
+            .then(() => loadAiMemory())
+            .catch(() => {});
         }, 45);
 
         void addToolOutput({
@@ -558,6 +610,50 @@ export function AiAssistantPanel({
                 lighting, and bespoke 3D furniture — or speak in Nigerian English.
               </p>
             </div>
+
+            {memoryEntries.length > 0 ? (
+              <div
+                className={`rounded-2xl border p-3 text-xs ${glass.divider} ${
+                  isDark ? "bg-white/4" : "bg-white/55"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMemoryOpen((p) => !p)}
+                    className={`flex cursor-pointer items-center gap-1.5 font-medium ${glass.heading}`}
+                  >
+                    <Sparkles size={12} aria-hidden="true" className="text-[var(--gold-400)]" />
+                    <span>Saved SQLite Memory ({memoryEntries.length})</span>
+                    <span className={`text-[10px] ${glass.muted}`}>{memoryOpen ? "Hide" : "View"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingMemory}
+                    onClick={() => void handleClearMemory()}
+                    className={`cursor-pointer text-[10.5px] underline underline-offset-2 disabled:opacity-50 ${glass.muted}`}
+                  >
+                    {clearingMemory ? "Clearing…" : "Clear"}
+                  </button>
+                </div>
+                {memoryOpen ? (
+                  <ul className={`mt-2 max-h-40 space-y-1.5 overflow-y-auto pr-1 text-[11px] ${glass.muted}`}>
+                    {memoryEntries.slice(0, 10).map((m) => (
+                      <li key={m.id} className="leading-snug">
+                        <strong className={`font-medium ${glass.heading}`}>
+                          {m.roomName || "Studio"}:
+                        </strong>{" "}
+                        {m.summary}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={`mt-1 text-[11px] ${glass.muted}`}>
+                    I remember your prior changes and preferences across sessions &amp; rooms.
+                  </p>
+                )}
+              </div>
+            ) : null}
 
             <div className="space-y-2">
               <p className={`font-micro text-[10px] ${glass.muted}`}>Try asking</p>
