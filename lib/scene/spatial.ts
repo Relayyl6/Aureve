@@ -636,31 +636,249 @@ export function reconcileRoomObjectsToPolygon(
       o.category !== "ceiling",
   );
 
-  // 1. Place wall & window objects first (TV prefers featureEdgeIdx!)
+  // 1. Smart Wall Interval Bin-Packer: zero overlap between ANY wall/window pieces,
+  // strongly prefers bare/empty walls so art naturally distributes across wide open walls!
+  type WallSlot = { sStart: number; sEnd: number; yMin: number; yMax: number; objId: string };
+  const wallSlots = new Map<number, WallSlot[]>();
+  const signed = polygonSignedArea(poly);
+
+  const wallEdgeCount = poly.length;
+  const edgeMeta = Array.from({ length: wallEdgeCount }, (_, i) => {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % wallEdgeCount]!;
+    const dx = b.xM - a.xM;
+    const dz = b.zM - a.zM;
+    const len = Math.hypot(dx, dz);
+    const tx = len > 1e-6 ? dx / len : 1;
+    const tz = len > 1e-6 ? dz / len : 0;
+    const nx = signed >= 0 ? -tz : tz;
+    const nz = signed >= 0 ? tx : -tx;
+    return { i, a, b, dx, dz, len, tx, tz, nx, nz };
+  });
+
+  const wallObjs = allObjs
+    .filter((o) => o.anchor === "wall" || o.anchor === "window")
+    .sort((a, b) => {
+      const rank = (o: SceneObject) =>
+        o.category === "window"
+          ? 0
+          : o.category === "curtain"
+            ? 1
+            : o.category === "tv"
+              ? 2
+              : o.category === "art" || o.category === "mirror"
+                ? 3
+                : 4;
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      // Place wider pieces first within the same priority class (classic First-Fit Decreasing!)
+      return b.dimsM.w * b.transform.scale[0] - a.dimsM.w * a.transform.scale[0];
+    });
+
+  const WALL_GAP_M = 0.2;
+  const hasIntervalConflict = (
+    edgeIdx: number,
+    sStart: number,
+    sEnd: number,
+    yMin: number,
+    yMax: number,
+    gap = WALL_GAP_M,
+  ): boolean => {
+    const existing = wallSlots.get(edgeIdx);
+    if (!existing || existing.length === 0) return false;
+    for (const slot of existing) {
+      const overlapS = sStart < slot.sEnd + gap && sEnd > slot.sStart - gap;
+      const overlapY = yMin < slot.yMax + 0.08 && yMax > slot.yMin - 0.08;
+      if (overlapS && overlapY) return true;
+    }
+    return false;
+  };
+
+  const reserveSlot = (
+    edgeIdx: number,
+    sStart: number,
+    sEnd: number,
+    yMin: number,
+    yMax: number,
+    objId: string,
+  ) => {
+    const list = wallSlots.get(edgeIdx) ?? [];
+    list.push({ sStart, sEnd, yMin, yMax, objId });
+    wallSlots.set(edgeIdx, list);
+  };
+
   let tvEdgePos: { position: [number, number, number]; rotationY: number; edgeIdx: number } | null =
     null;
-  for (const obj of allObjs) {
-    if (obj.anchor !== "wall" && obj.anchor !== "window") continue;
+  let windowPlacement: { edgeIdx: number; sCenter: number } | null = null;
+
+  for (const obj of wallObjs) {
     const [ox, oy, oz] = obj.transform.position;
-    const preferred = obj.category === "tv" ? featureEdgeIdx : undefined;
-    const snapped = snapWallObjectToPolygon(
-      obj,
-      [ox * ratioX, oy, oz * ratioZ],
-      poly,
-      heightM,
-      preferred,
-    );
-    obj.transform.position = snapped.position;
-    obj.transform.rotationY = snapped.rotationY;
-    if (snapped.widthScale < 0.999) {
-      obj.transform.scale = [
-        Math.round(obj.transform.scale[0] * snapped.widthScale * 1000) / 1000,
-        obj.transform.scale[1],
-        obj.transform.scale[2],
+    const rawTargetX = ox * ratioX;
+    const rawTargetZ = oz * ratioZ;
+    const { padW, padD } = getVisualEdgePadding(obj);
+    const baseW = obj.dimsM.w * obj.transform.scale[0];
+    const baseD = obj.dimsM.d * obj.transform.scale[2];
+    const objH = obj.dimsM.h * obj.transform.scale[1];
+    const yMin = obj.category === "window" || obj.category === "curtain" ? 0 : Math.max(0.1, oy - objH / 2);
+    const yMax = obj.category === "window" || obj.category === "curtain" ? heightM : Math.min(heightM, oy + objH / 2);
+
+    // Pair drapery cleanly onto the exact same wall & center as its window!
+    if (obj.category === "curtain" && windowPlacement) {
+      const em = edgeMeta[windowPlacement.edgeIdx]!;
+      const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
+      const ex = em.a.xM + em.tx * windowPlacement.sCenter;
+      const ez = em.a.zM + em.tz * windowPlacement.sCenter;
+      obj.transform.position = [
+        Math.round((ex + em.nx * wallInset) * 1000) / 1000,
+        Math.round(Math.max(0.2, Math.min(heightM - 0.1, oy)) * 1000) / 1000,
+        Math.round((ez + em.nz * wallInset) * 1000) / 1000,
       ];
+      obj.transform.rotationY = Math.atan2(em.nx, em.nz);
+      const effHalf = baseW / 2 + padW;
+      reserveSlot(
+        windowPlacement.edgeIdx,
+        windowPlacement.sCenter - effHalf,
+        windowPlacement.sCenter + effHalf,
+        0,
+        heightM,
+        obj.id,
+      );
+      continue;
     }
-    if (obj.category === "tv") {
-      tvEdgePos = snapped;
+
+    let placed = false;
+
+    for (const scaleTry of [1.0, 0.88, 0.78, 0.68, 0.56, 0.45]) {
+      const effHalf = (baseW * scaleTry) / 2 + padW;
+      const effDepth = baseD + padD;
+      const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
+
+      let bestCost = Infinity;
+      let bestPick: {
+        edgeIdx: number;
+        sCenter: number;
+        ex: number;
+        ez: number;
+        nx: number;
+        nz: number;
+      } | null = null;
+
+      for (const em of edgeMeta) {
+        if (em.len < effHalf * 2 + 0.16) continue;
+        const minS = effHalf + 0.08;
+        const maxS = em.len - effHalf - 0.08;
+        if (minS > maxS) continue;
+
+        const occupiedCount = (wallSlots.get(em.i) ?? []).length;
+        const projS = ((rawTargetX - em.a.xM) * em.dx + (rawTargetZ - em.a.zM) * em.dz) / em.len;
+        const clampedS = Math.max(minS, Math.min(maxS, projS));
+
+        const candidates: number[] = [em.len / 2, clampedS];
+        for (let k = 0; k <= 12; k++) {
+          candidates.push(minS + ((maxS - minS) * k) / 12);
+        }
+
+        for (const sCenter of candidates) {
+          const sStart = sCenter - effHalf;
+          const sEnd = sCenter + effHalf;
+          if (hasIntervalConflict(em.i, sStart, sEnd, yMin, yMax)) continue;
+
+          const ex = em.a.xM + em.tx * sCenter;
+          const ez = em.a.zM + em.tz * sCenter;
+          if (
+            !isOrientedWallBoxClear(
+              ex,
+              ez,
+              em.tx,
+              em.tz,
+              em.nx,
+              em.nz,
+              effHalf,
+              effDepth,
+              poly,
+              em.i,
+              0.05,
+            )
+          ) {
+            continue;
+          }
+
+          // Aesthetic scoring: strongly favor empty bare walls for art/mirror, feature wall for TV,
+          // nicely centered positions, and gentle closeness to original location.
+          const proxCost = Math.hypot(rawTargetX - ex, rawTargetZ - ez) * 0.45;
+          const centerCost = Math.abs(sCenter - em.len / 2) * 0.35;
+          const crowdPenalty =
+            obj.category === "art" || obj.category === "mirror"
+              ? occupiedCount * 3.4
+              : occupiedCount * 1.4;
+          const featureBonus = obj.category === "tv" && em.i === featureEdgeIdx ? -3.0 : 0;
+          const totalCost = proxCost + centerCost + crowdPenalty + featureBonus;
+
+          if (totalCost < bestCost) {
+            bestCost = totalCost;
+            bestPick = { edgeIdx: em.i, sCenter, ex, ez, nx: em.nx, nz: em.nz };
+          }
+        }
+      }
+
+      if (bestPick) {
+        obj.transform.position = [
+          Math.round((bestPick.ex + bestPick.nx * wallInset) * 1000) / 1000,
+          Math.round(Math.max(0.2, Math.min(heightM - 0.25, oy)) * 1000) / 1000,
+          Math.round((bestPick.ez + bestPick.nz * wallInset) * 1000) / 1000,
+        ];
+        obj.transform.rotationY = Math.atan2(bestPick.nx, bestPick.nz);
+        if (scaleTry < 0.999) {
+          obj.transform.scale = [
+            Math.round(obj.transform.scale[0] * scaleTry * 1000) / 1000,
+            obj.transform.scale[1],
+            obj.transform.scale[2],
+          ];
+        }
+        reserveSlot(
+          bestPick.edgeIdx,
+          bestPick.sCenter - effHalf,
+          bestPick.sCenter + effHalf,
+          yMin,
+          yMax,
+          obj.id,
+        );
+        if (obj.category === "tv") {
+          tvEdgePos = {
+            position: obj.transform.position,
+            rotationY: obj.transform.rotationY,
+            edgeIdx: bestPick.edgeIdx,
+          };
+        }
+        if (obj.category === "window") {
+          windowPlacement = { edgeIdx: bestPick.edgeIdx, sCenter: bestPick.sCenter };
+        }
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      // Absolute last resort (extremely tiny room with fewer wall metres than total art width)
+      const snapped = snapWallObjectToPolygon(
+        obj,
+        [rawTargetX, oy, rawTargetZ],
+        poly,
+        heightM,
+        obj.category === "tv" ? featureEdgeIdx : undefined,
+      );
+      obj.transform.position = snapped.position;
+      obj.transform.rotationY = snapped.rotationY;
+      if (snapped.widthScale < 0.999) {
+        obj.transform.scale = [
+          Math.round(obj.transform.scale[0] * snapped.widthScale * 1000) / 1000,
+          obj.transform.scale[1],
+          obj.transform.scale[2],
+        ];
+      }
+      if (obj.category === "tv") {
+        tvEdgePos = snapped;
+      }
     }
   }
 
