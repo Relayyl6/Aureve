@@ -399,17 +399,17 @@ export function HomeAnimatedSections() {
               </h2>
             </div>
 
-            {/* 5-Piece Hairline Architectural Furniture Showcase Strip — fades & rises in after statement hue sweep */}
+            {/* 5-Piece Liquid-Glass Edge Furniture Showcase Strip — fades & rises in after statement hue sweep */}
             <div
               ref={stripGroupRef}
               style={
                 isReduced
                   ? undefined
-                  : { opacity: 0, transform: "translate3d(0, 38px, 0)", pointerEvents: "none" }
+                  : { opacity: 0, transform: "translate3d(0, 44px, 0)", pointerEvents: "none" }
               }
               className="mt-7 w-full will-change-transform sm:mt-10"
             >
-              <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-1 lg:mx-0 lg:grid lg:grid-cols-5 lg:gap-4 lg:overflow-visible lg:px-0 lg:pb-0">
+              <div className="no-scrollbar -mx-5 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pt-1 pb-4 lg:mx-0 lg:grid lg:grid-cols-5 lg:gap-4 lg:overflow-visible lg:px-0 lg:pt-1 lg:pb-4">
                 {FURNITURE_SHOWCASE.map((item) => (
                   <div
                     key={item.index}
@@ -417,7 +417,7 @@ export function HomeAnimatedSections() {
                   >
                     <Link
                       href={item.href}
-                      className="glass-surface glass-surface-interactive group relative flex h-full flex-col justify-between overflow-hidden rounded-[18px] p-3.5 transition-all duration-300 sm:p-4"
+                      className="glass-rim-card group relative flex h-full flex-col justify-between overflow-hidden rounded-[20px] p-3.5 sm:p-4"
                     >
                       <div className="flex items-center justify-end">
                         <span className="font-mono text-[10.5px] tracking-[0.14em] tabular-nums text-[var(--text-muted)] transition-colors duration-300 group-hover:text-[var(--text-accent)]">
