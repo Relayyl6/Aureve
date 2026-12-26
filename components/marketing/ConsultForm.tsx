@@ -363,6 +363,49 @@ function isValidPreviewImageDataUrl(url: string | undefined | null): url is stri
   );
 }
 
+function isValidPackImageDataUrl(url: string | undefined | null): url is string {
+  return (
+    typeof url === "string" &&
+    url.length >= 24 &&
+    url.length <= 180_000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(url)
+  );
+}
+
+/**
+ * Compresses an extra captured studio angle client-side so ALL angles can ship inside the
+ * downloadable `.zip` design pack while keeping the JSON request under Vercel's 4.5 MB cap.
+ */
+async function compressImageForZipPack(dataUrl: string): Promise<string | null> {
+  if (typeof document === "undefined") return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxWidth = 640;
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL("image/jpeg", 0.56);
+        resolve(isValidPackImageDataUrl(compressed) ? compressed : null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
 function readLiveSceneDoc(): SceneDocument | null {
   if (typeof window === "undefined") return null;
   try {
@@ -1019,6 +1062,56 @@ export function ConsultForm({
           }
         : undefined;
 
+    const previewImagesPayload = (() => {
+      const list =
+        displayedSnapshots.length > 0
+          ? selectDiverseEmailPreviews(displayedSnapshots).filter((entry) =>
+              isValidPreviewImageDataUrl(entry.dataUrl),
+            )
+          : [];
+      if (floorPlanSketch?.imageDataUrl && isValidPreviewImageDataUrl(floorPlanSketch.imageDataUrl)) {
+        const sketchEntry = {
+          label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`.slice(
+            0,
+            80,
+          ),
+          dataUrl: floorPlanSketch.imageDataUrl,
+        };
+        return [sketchEntry, ...list].slice(0, 5);
+      }
+      return list.length > 0 ? list : undefined;
+    })();
+
+    const customArtworkPayload =
+      customArtUrl &&
+      customArtUrl.length <= 550_000 &&
+      (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(customArtUrl) ||
+        /^\/images\//i.test(customArtUrl) ||
+        /^https:\/\//i.test(customArtUrl))
+        ? { label: "Client Uploaded Artwork", src: customArtUrl }
+        : undefined;
+
+    // Bundle all remaining captured 3D views (compressed) so the owner gets a complete downloadable .zip pack
+    // while keeping the serverless request payload safely under Vercel's 4.5 MB limit.
+    let usedImageBytes =
+      (previewImagesPayload ?? []).reduce((sum, img) => sum + img.dataUrl.length, 0) +
+      (customArtworkPayload?.src.startsWith("data:") ? customArtworkPayload.src.length : 0);
+    const MAX_TOTAL_IMAGE_BYTES = 3_600_000;
+    const previewUrlSet = new Set((previewImagesPayload ?? []).map((p) => p.dataUrl));
+    const remainingSnapshots = displayedSnapshots
+      .filter((s) => !previewUrlSet.has(s.dataUrl))
+      .slice(0, 48);
+
+    const packImagesList: Array<{ label: string; dataUrl: string }> = [];
+    for (const snap of remainingSnapshots) {
+      if (usedImageBytes >= MAX_TOTAL_IMAGE_BYTES) break;
+      const compressed = await compressImageForZipPack(snap.dataUrl);
+      if (!compressed) continue;
+      if (usedImageBytes + compressed.length > MAX_TOTAL_IMAGE_BYTES) break;
+      usedImageBytes += compressed.length;
+      packImagesList.push({ label: snap.label.slice(0, 80), dataUrl: compressed });
+    }
+
     const payload = {
       name: String(formData.get("name") ?? ""),
       email: String(formData.get("email") ?? ""),
@@ -1096,33 +1189,9 @@ export function ConsultForm({
               studioNotes: briefNotes.trim() ? briefNotes.trim().slice(0, 1200) : undefined,
             }
           : undefined,
-      previewImages: (() => {
-        const list =
-          displayedSnapshots.length > 0
-            ? selectDiverseEmailPreviews(displayedSnapshots).filter((entry) =>
-                isValidPreviewImageDataUrl(entry.dataUrl),
-              )
-            : [];
-        if (floorPlanSketch?.imageDataUrl && isValidPreviewImageDataUrl(floorPlanSketch.imageDataUrl)) {
-          const sketchEntry = {
-            label: `Drawn Layout (${floorPlanSketch.widthM.toFixed(2)} × ${floorPlanSketch.depthM.toFixed(2)} m)`.slice(
-              0,
-              80,
-            ),
-            dataUrl: floorPlanSketch.imageDataUrl,
-          };
-          return [sketchEntry, ...list].slice(0, 5);
-        }
-        return list.length > 0 ? list : undefined;
-      })(),
-      customArtwork:
-        customArtUrl &&
-        customArtUrl.length <= 550_000 &&
-        (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(customArtUrl) ||
-          /^\/images\//i.test(customArtUrl) ||
-          /^https:\/\//i.test(customArtUrl))
-          ? { label: "Client Uploaded Artwork", src: customArtUrl }
-          : undefined,
+      previewImages: previewImagesPayload,
+      packImages: packImagesList.length > 0 ? packImagesList : undefined,
+      customArtwork: customArtworkPayload,
       inquiryContext: inquiryContext
         ? {
             kind: inquiryContext.kind,
@@ -1690,7 +1759,7 @@ export function ConsultForm({
                   ) : null}
 
                   <p className="border-t border-[#EAE3D8] pt-2.5 font-mono text-[9.5px] tracking-[0.12em] uppercase text-[#6E5C62] [[data-appearance=burgundy]_&]:border-[#C89B54]/14 [[data-appearance=burgundy]_&]:text-[#FAF9F6]/52">
-                    Attached automatically to your studio email · views, finishes &amp; dossier
+                    Attached automatically as a downloadable .zip design pack · views, finishes &amp; brief
                   </p>
                 </div>
               ) : null}

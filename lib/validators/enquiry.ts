@@ -25,6 +25,19 @@ export const enquiryPreviewImageSchema = z
   })
   .strict();
 
+export const enquiryPackImageSchema = z
+  .object({
+    label: z.string().trim().min(1).max(80),
+    dataUrl: z
+      .string()
+      .min(24)
+      .max(180_000)
+      .refine((v) => /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(v), {
+        message: "Pack image must be a base64 image data URL.",
+      }),
+  })
+  .strict();
+
 export const enquiryCustomArtworkSchema = z
   .object({
     label: z.string().trim().min(1).max(80).default("Client Uploaded Artwork"),
@@ -203,6 +216,7 @@ export const enquirySchema = z
     roomBrief: enquiryRoomBriefSchema.optional(),
     studioSpec: enquiryStudioSpecSchema.optional(),
     previewImages: z.array(enquiryPreviewImageSchema).max(6).optional(),
+    packImages: z.array(enquiryPackImageSchema).max(48).optional(),
     customArtwork: enquiryCustomArtworkSchema.optional(),
     inquiryContext: enquiryInquiryContextSchema.optional(),
     consent: z.literal(true),

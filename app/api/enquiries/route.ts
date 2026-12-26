@@ -91,57 +91,129 @@ function buildFallbackArchitecturalDossier(
 ): ConsultationEmailAiDossier | undefined {
   const spec = data.studioSpec;
   const rb = data.roomBrief;
-  if (!spec && !rb) return undefined;
+  const ic = data.inquiryContext;
+  if (!spec && !rb && !ic) return undefined;
 
-  const paragraphs: string[] = [];
-  if (rb?.narrative) {
-    paragraphs.push(rb.narrative);
+  const sections: string[] = [];
+
+  const envBullets: string[] = [];
+  if (ic) {
+    envBullets.push(
+      `- Inquired Reference (${ic.kind === "lookbook" ? "Lookbook Study" : "Gallery Artwork"}): ${ic.title}${ic.subtitle ? ` — ${ic.subtitle}` : ""}`,
+    );
+    if (ic.materials) envBullets.push(`- Reference Materials: ${ic.materials}`);
+    if (ic.lighting) envBullets.push(`- Reference Lighting: ${ic.lighting}`);
+    if (ic.dimensions) envBullets.push(`- Reference Dimensions: ${ic.dimensions}`);
+    if (ic.artist) {
+      envBullets.push(`- Artist: ${ic.artist}${ic.year ? ` (${ic.year})` : ""}`);
+    }
+    if (ic.swatches && ic.swatches.length > 0) {
+      envBullets.push(
+        `- Reference Palette: ${ic.swatches.map((s) => `${s.name} (${s.hex})`).join(", ")}`,
+      );
+    }
   }
-  if (spec?.changesMade && spec.changesMade.length > 0) {
-    const changeSummary = spec.changesMade
-      .slice(0, 12)
-      .map((c) => `${c.item} (${c.area}: ${c.detail})`)
-      .join("; ");
-    paragraphs.push(`Client customisations & changes made: ${changeSummary}.`);
-  }
-  if (spec?.placedElements && spec.placedElements.length > 0) {
-    const layoutLines = spec.placedElements
-      .slice(0, 14)
-      .map(
-        (el) =>
-          `${el.label} in the ${el.zone} (${el.facing}, ${el.dimsLabel}${
-            el.finishSummary ? `, finished in ${el.finishSummary}` : ""
-          })`,
-      )
-      .join("; ");
-    paragraphs.push(`Spatial placement & element orientation: ${layoutLines}.`);
-  }
-  if (spec?.captureBreakdown && spec.captureBreakdown.totalViews > 0) {
-    paragraphs.push(
-      `Studio visual package: ${spec.captureBreakdown.totalViews} captured 3D angles (${spec.captureBreakdown.categories}) prepared for team review.`,
+  if (spec?.roomName || spec?.houseType) {
+    envBullets.push(
+      `- Space: ${[spec.roomName, spec.houseType].filter(Boolean).join(" · ")}${
+        data.city ? ` in ${data.city}` : ""
+      }`,
     );
   }
-
-  if (data.inquiryContext) {
-    const ic = data.inquiryContext;
-    const parts = [
-      `Inquired Reference (${ic.kind === "lookbook" ? "Lookbook Study" : "Gallery Artwork"}): ${ic.title}${ic.subtitle ? ` — ${ic.subtitle}` : ""}.`,
-    ];
-    if (ic.description) parts.push(ic.description);
-    if (ic.materials) parts.push(`Materials: ${ic.materials}`);
-    if (ic.lighting) parts.push(`Lighting: ${ic.lighting}`);
-    if (ic.dimensions) parts.push(`Dimensions: ${ic.dimensions}`);
-    if (ic.artist) parts.push(`Artist: ${ic.artist}${ic.year ? ` (${ic.year})` : ""}`);
-    if (ic.swatches && ic.swatches.length > 0) {
-      parts.push(`Palette: ${ic.swatches.map((s) => `${s.name} (${s.hex})`).join(", ")}`);
+  if (spec?.dimsLabel || rb?.dimsLabel) {
+    envBullets.push(`- Exact Dimensions: ${spec?.dimsLabel ?? rb?.dimsLabel}`);
+  }
+  if (spec?.customPolygon && spec.customPolygon.length >= 3) {
+    const pts = spec.customPolygon;
+    let area2 = 0;
+    const walls: string[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      area2 += a.xM * b.zM - b.xM * a.zM;
+      walls.push(`W${i + 1}: ${Math.hypot(b.xM - a.xM, b.zM - a.zM).toFixed(2)} m`);
     }
-    paragraphs.unshift(parts.join(" "));
+    envBullets.push(
+      `- Custom Drawn Footprint: ${pts.length} walls (${(Math.abs(area2) / 2).toFixed(1)} m²) — ${walls.join(" · ")}`,
+    );
+  }
+  if (spec?.themeName) envBullets.push(`- Design Direction: ${spec.themeName}`);
+  if (spec?.mode) {
+    envBullets.push(`- Scope / Mode: ${spec.mode === "renter" ? "Renter-friendly" : "Owner (full scope)"}`);
+  }
+  if (spec?.surfaces && spec.surfaces.length > 0) {
+    for (const surf of spec.surfaces) {
+      envBullets.push(
+        `- ${surf.surface}: ${surf.material}${surf.colorHex ? ` (${surf.colorHex})` : ""}${
+          surf.pattern ? ` · ${surf.pattern}` : ""
+        }`,
+      );
+    }
+  }
+  if (spec?.openings && spec.openings.length > 0) {
+    envBullets.push(
+      `- Structural Openings: ${spec.openings
+        .map((op) => `${op.kind} on ${op.wall} (${op.sizeLabel})`)
+        .join("; ")}`,
+    );
+  }
+  if (spec?.lightingDetail || spec?.lightingLabel) {
+    envBullets.push(`- Lighting Setup: ${spec.lightingDetail ?? spec.lightingLabel}`);
+  }
+  if (envBullets.length > 0) {
+    sections.push(`DESIGN DIRECTION & ENVELOPE\n${envBullets.join("\n")}`);
   }
 
-  if (paragraphs.length === 0) return undefined;
+  const changeBullets: string[] = [];
+  if (spec?.changesMade && spec.changesMade.length > 0) {
+    for (const c of spec.changesMade.slice(0, 16)) {
+      changeBullets.push(`- ${c.item} (${c.area}): ${c.detail}`);
+    }
+  }
+  if (data.customArtwork) {
+    changeBullets.push(`- Custom Wall Artwork: ${data.customArtwork.label} included in design pack`);
+  }
+  if (spec?.preferences && spec.preferences.length > 0) {
+    changeBullets.push(`- Client Preferences: ${spec.preferences.join(" · ")}`);
+  }
+  if (changeBullets.length > 0) {
+    sections.push(`CLIENT CHANGES & CUSTOMISATIONS\n${changeBullets.join("\n")}`);
+  }
+
+  if (spec?.placedElements && spec.placedElements.length > 0) {
+    const layoutBullets = spec.placedElements.slice(0, 18).map((el) => {
+      const tags = [
+        el.isCustomAi ? "AI-built" : null,
+        el.hasCustomArt ? "Custom art" : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      return `- ${el.label}${tags ? ` [${tags}]` : ""}: ${el.zone}, ${el.facing}, ${el.dimsLabel}${
+        el.finishSummary ? ` · ${el.finishSummary}` : ""
+      }`;
+    });
+    sections.push(`SPATIAL LAYOUT & ELEMENT DIRECTION\n${layoutBullets.join("\n")}`);
+  }
+
+  const prepBullets: string[] = [];
+  if (spec?.captureBreakdown && spec.captureBreakdown.totalViews > 0) {
+    prepBullets.push(
+      `- Visual Coverage: ${spec.captureBreakdown.totalViews} captured angles (${spec.captureBreakdown.categories})`,
+    );
+  }
+  if (rb?.teamHighlights && rb.teamHighlights.length > 0) {
+    for (const h of rb.teamHighlights.slice(0, 6)) {
+      prepBullets.push(`- Studio Note: ${h}`);
+    }
+  }
+  if (prepBullets.length > 0) {
+    sections.push(`CAPTURE COVERAGE & CONSULTATION PREP\n${prepBullets.join("\n")}`);
+  }
+
+  if (sections.length === 0) return undefined;
   return {
     source: "deterministic",
-    text: paragraphs.join("\n\n"),
+    text: sections.join("\n\n"),
   };
 }
 
@@ -177,14 +249,19 @@ async function synthesizeOwnerArchitecturalDossier(
         abortSignal: AbortSignal.timeout(7000),
         system: [
           "You are the Principal Interior Architect & Technical Director at Auréve Studio (Abuja, Nigeria).",
-          "Write a comprehensive, richly detailed internal consultation dossier for the studio owner based STRICTLY on the JSON supplied.",
-          "Structure your output into 4 concise plain-text sections with ALL-CAPS labels on their own line (no markdown asterisks or hashes):",
-          "1. DESIGN DIRECTION & ENVELOPE (exact dimensions, house type, theme, surfaces, openings, lighting atmosphere, owner/renter scope)",
-          "2. CLIENT CHANGES & CUSTOMISATIONS (explicitly detail every change, bespoke finish, added/AI-built object, or custom wall artwork the client modified)",
-          "3. SPATIAL LAYOUT & ELEMENT DIRECTION (walk wall-by-wall and zone-by-zone through placed pieces, their exact facing direction, proportions, and materials)",
-          "4. 42-VIEW CAPTURE COVERAGE & CONSULTATION PREP (summarise the multi-angle studio capture package and concrete technical points for the owner's call)",
-          "Never invent prices, timelines, brands, or measurements not present in the JSON. Always write 'Auréve' with the accent.",
-        ].join(" "),
+          "Write a highly SCANNABLE internal consultation dossier for the studio owner based STRICTLY on the JSON supplied.",
+          "CRITICAL FORMAT RULE: Do NOT write dense prose paragraphs. Every single section MUST use concise bullet points starting with '- Label: value' so the owner can scan the entire email in 15 seconds without losing ANY detail.",
+          "Output exactly these 4 plain-text ALL-CAPS section headers on their own line (no markdown hashes, no asterisks, no numbered prefixes):",
+          "DESIGN DIRECTION & ENVELOPE",
+          "(- Space, exact dimensions, custom polygon wall lengths if present, theme/inquired lookbook study, every surface with hex code, openings, lighting atmosphere, owner/renter mode)",
+          "CLIENT CHANGES & CUSTOMISATIONS",
+          "(- Every change, bespoke finish, added/AI-built object, custom wall artwork, and stated preference)",
+          "SPATIAL LAYOUT & ELEMENT DIRECTION",
+          "(- Every key placed element with its zone, facing direction, exact dimensions, and finish summary)",
+          "CAPTURE COVERAGE & CONSULTATION PREP",
+          "(- Total captured angles & category breakdown, plus 2-3 sharp technical points to confirm on the consultation call)",
+          "Keep every bullet crisp (ideally under 24 words). Never invent prices, timelines, brands, or measurements not present in the JSON. Always write 'Auréve' with the accent.",
+        ].join("\n"),
         prompt: JSON.stringify(briefInput),
       });
 
@@ -316,6 +393,7 @@ export async function POST(request: Request) {
     inquiryContext: parsed.data.inquiryContext,
     aiDossier,
     previewImages: parsed.data.previewImages,
+    packImages: parsed.data.packImages,
     customArtwork: parsed.data.customArtwork,
   });
   updateEnquiryEmailStatus(enquiry.id, emailStatus);
