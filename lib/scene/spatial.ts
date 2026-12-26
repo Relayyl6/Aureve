@@ -193,6 +193,63 @@ function minDistanceToPolygonEdge(x: number, z: number, poly: readonly PolyPoint
   return minD;
 }
 
+/**
+ * Exact 2D segment-vs-AABB intersection check (Liang-Barsky slab method).
+ * Prevents ANY concave polygon wall edge or sharp corner from poking through an object's middle!
+ */
+function segmentIntersectsRect2D(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dz = bz - az;
+
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-12) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+
+  return (
+    clip(-dx, ax - minX) &&
+    clip(dx, maxX - ax) &&
+    clip(-dz, az - minZ) &&
+    clip(dz, maxZ - az)
+  );
+}
+
+/**
+ * Computes extra visual overhang padding (e.g. curtain rods, drapery pleats, window trim)
+ * so rendered meshes never clip adjacent walls even at their widest trim edge.
+ */
+function getVisualEdgePadding(obj: SceneObject): { padW: number; padD: number } {
+  if (obj.category === "curtain" || obj.category === "window") {
+    return { padW: 0.18, padD: 0.08 };
+  }
+  if (obj.category === "tv" || obj.category === "media-console" || obj.category === "art" || obj.category === "mirror") {
+    return { padW: 0.08, padD: 0.04 };
+  }
+  if (obj.category === "plant") {
+    return { padW: 0.12, padD: 0.12 };
+  }
+  return { padW: 0.04, padD: 0.04 };
+}
+
 function isFootprintInsidePolygon(
   cx: number,
   cz: number,
@@ -219,6 +276,90 @@ function isFootprintInsidePolygon(
         return false;
       }
     } else if (margin > 0 && minDistanceToPolygonEdge(sx, sz, poly) < margin) {
+      return false;
+    }
+  }
+
+  // Exact edge-vs-box check: ensures NO concave notch wall or sharp corner enters the object!
+  if (tol <= 0) {
+    const minX = cx - halfX - margin * 0.5;
+    const maxX = cx + halfX + margin * 0.5;
+    const minZ = cz - halfZ - margin * 0.5;
+    const maxZ = cz + halfZ + margin * 0.5;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      if (segmentIntersectsRect2D(a.xM, a.zM, b.xM, b.zM, minX, maxX, minZ, maxZ)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Checks whether an oriented wall-mounted rectangle (mounted along edge `edgeIdx` with inward normal `(nx, nz)`)
+ * stays strictly inside `poly` and clear of EVERY other wall edge `j !== edgeIdx`.
+ */
+function isOrientedWallBoxClear(
+  cx: number,
+  cz: number,
+  tx: number,
+  tz: number,
+  nx: number,
+  nz: number,
+  halfSpan: number,
+  depth: number,
+  poly: readonly PolyPoint[],
+  edgeIdx: number,
+  cornerClearance = 0.08,
+): boolean {
+  const hs = halfSpan + cornerClearance;
+  const frontDepth = depth + 0.04;
+  // 4 corners in world space (back slightly inside front face of edge, front protruding into room)
+  const c1x = cx - tx * hs + nx * 0.02;
+  const c1z = cz - tz * hs + nz * 0.02;
+  const c2x = cx + tx * hs + nx * 0.02;
+  const c2z = cz + tz * hs + nz * 0.02;
+  const c3x = cx + tx * hs + nx * frontDepth;
+  const c3z = cz + tz * hs + nz * frontDepth;
+  const c4x = cx - tx * hs + nx * frontDepth;
+  const c4z = cz - tz * hs + nz * frontDepth;
+
+  // All front/center points must sit inside the room polygon
+  const mustBeInside: ReadonlyArray<[number, number]> = [
+    [(c3x + c4x) / 2, (c3z + c4z) / 2],
+    [c3x, c3z],
+    [c4x, c4z],
+    [cx + nx * 0.04, cz + nz * 0.04],
+  ];
+  for (const [px, pz] of mustBeInside) {
+    if (!isPointInPolygon(px, pz, poly)) return false;
+  }
+
+  // Test oriented box AABB envelope against every other wall segment (plus exact edge-distance check)
+  const minX = Math.min(c1x, c2x, c3x, c4x);
+  const maxX = Math.max(c1x, c2x, c3x, c4x);
+  const minZ = Math.min(c1z, c2z, c3z, c4z);
+  const maxZ = Math.max(c1z, c2z, c3z, c4z);
+
+  for (let j = 0; j < poly.length; j++) {
+    if (j === edgeIdx) continue;
+    const a = poly[j]!;
+    const b = poly[(j + 1) % poly.length]!;
+    // Check if the other wall segment comes closer than 4cm to either side edge or front corners
+    const checks: ReadonlyArray<[number, number]> = [
+      [c3x, c3z],
+      [c4x, c4z],
+      [c1x, c1z],
+      [c2x, c2z],
+    ];
+    for (const [px, pz] of checks) {
+      if (closestPointOnEdge(px, pz, a.xM, a.zM, b.xM, b.zM).dist < 0.035) {
+        return false;
+      }
+    }
+    if (segmentIntersectsRect2D(a.xM, a.zM, b.xM, b.zM, minX, maxX, minZ, maxZ)) {
       return false;
     }
   }
@@ -321,55 +462,400 @@ export function clampFootprintInsidePolygon(
 }
 
 /**
- * Snaps a wall-anchored object cleanly onto the nearest real edge of a custom polygon room
- * so mirrors, paintings & shelves stay flush against drawn walls rather than floating in cutouts.
+ * Snaps a wall-anchored or window-anchored object cleanly onto a clear interior span of a real
+ * drawn wall edge (strictly clearing concave return walls, corner joints & rod/trim overhangs).
+ * Auto-scales gently only when NO wall in an arbitrarily tiny random room can hold its full width.
  */
 export function snapWallObjectToPolygon(
   obj: SceneObject,
   rawPos: [number, number, number],
   poly: readonly PolyPoint[],
   roomHeightM: number,
-): { position: [number, number, number]; rotationY: number } {
+  preferredEdgeIdx?: number,
+): { position: [number, number, number]; rotationY: number; edgeIdx: number; widthScale: number } {
   const signed = polygonSignedArea(poly);
-  const halfSpan = (obj.dimsM.w * obj.transform.scale[0]) / 2 + 0.04;
-  const wallInset = Math.min(
-    0.32,
-    Math.max(0.02, (obj.dimsM.d * obj.transform.scale[2]) / 2 + 0.015),
-  );
+  const { padW, padD } = getVisualEdgePadding(obj);
+  const baseW = obj.dimsM.w * obj.transform.scale[0];
+  const baseD = obj.dimsM.d * obj.transform.scale[2];
 
-  let bestDist = Infinity;
-  let bestPos: [number, number, number] = [rawPos[0], rawPos[1], rawPos[2]];
-  let bestRotY = obj.transform.rotationY;
+  const tryFitAtScale = (widthScale: number) => {
+    const effHalfSpan = (baseW * widthScale) / 2 + padW;
+    const effDepth = baseD + padD;
+    const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
 
+    let bestDist = Infinity;
+    let bestResult: {
+      position: [number, number, number];
+      rotationY: number;
+      edgeIdx: number;
+      widthScale: number;
+    } | null = null;
+
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const dx = b.xM - a.xM;
+      const dz = b.zM - a.zM;
+      const len = Math.hypot(dx, dz);
+      if (len < effHalfSpan * 2 + 0.14) continue;
+
+      const tx = dx / len;
+      const tz = dz / len;
+      const nx = signed >= 0 ? -tz : tz;
+      const nz = signed >= 0 ? tx : -tx;
+
+      const projT = ((rawPos[0] - a.xM) * dx + (rawPos[2] - a.zM) * dz) / (len * len);
+      const minT = (effHalfSpan + 0.08) / len;
+      const maxT = 1 - minT;
+      if (minT > maxT) continue;
+
+      // Sample preferred clamped point + shifted interior candidates along this wall edge
+      const clampedT = Math.max(minT, Math.min(maxT, projT));
+      const candidates: number[] = [clampedT, 0.5];
+      for (let step = 0; step <= 10; step++) {
+        candidates.push(minT + ((maxT - minT) * step) / 10);
+      }
+
+      for (const t of candidates) {
+        const ex = a.xM + dx * t;
+        const ez = a.zM + dz * t;
+        if (
+          !isOrientedWallBoxClear(
+            ex,
+            ez,
+            tx,
+            tz,
+            nx,
+            nz,
+            effHalfSpan,
+            effDepth,
+            poly,
+            i,
+            0.05,
+          )
+        ) {
+          continue;
+        }
+        const dist =
+          Math.hypot(rawPos[0] - ex, rawPos[2] - ez) -
+          (preferredEdgeIdx === i ? 1.8 : 0);
+        if (dist < bestDist) {
+          bestDist = dist;
+          const y = Math.max(0.2, Math.min(roomHeightM - 0.25, rawPos[1]));
+          bestResult = {
+            position: [
+              Math.round((ex + nx * wallInset) * 1000) / 1000,
+              Math.round(y * 1000) / 1000,
+              Math.round((ez + nz * wallInset) * 1000) / 1000,
+            ],
+            rotationY: Math.atan2(nx, nz),
+            edgeIdx: i,
+            widthScale,
+          };
+        }
+      }
+    }
+    return bestResult;
+  };
+
+  for (const scaleTry of [1.0, 0.88, 0.76, 0.64, 0.52, 0.42]) {
+    const found = tryFitAtScale(scaleTry);
+    if (found) return found;
+  }
+
+  // Last-resort fallback for ultra-short random walls: center on the longest edge cleanly
+  let longestIdx = 0;
+  let longestLen = -1;
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i]!;
     const b = poly[(i + 1) % poly.length]!;
-    const dx = b.xM - a.xM;
-    const dz = b.zM - a.zM;
-    const len = Math.hypot(dx, dz);
-    if (len < Math.max(0.35, obj.dimsM.w * obj.transform.scale[0] * 0.65)) continue;
+    const l = Math.hypot(b.xM - a.xM, b.zM - a.zM);
+    if (l > longestLen) {
+      longestLen = l;
+      longestIdx = i;
+    }
+  }
+  const a = poly[longestIdx]!;
+  const b = poly[(longestIdx + 1) % poly.length]!;
+  const dx = b.xM - a.xM;
+  const dz = b.zM - a.zM;
+  const len = Math.max(0.1, Math.hypot(dx, dz));
+  const nx = signed >= 0 ? -dz / len : dz / len;
+  const nz = signed >= 0 ? dx / len : -dx / len;
+  const fitScale = Math.max(0.35, Math.min(1, (len - 0.2) / Math.max(0.4, baseW)));
+  const wallInset = Math.min(0.32, Math.max(0.025, baseD / 2 + 0.02));
+  return {
+    position: [
+      Math.round(((a.xM + b.xM) / 2 + nx * wallInset) * 1000) / 1000,
+      Math.round(Math.max(0.2, Math.min(roomHeightM - 0.25, rawPos[1])) * 1000) / 1000,
+      Math.round(((a.zM + b.zM) / 2 + nz * wallInset) * 1000) / 1000,
+    ],
+    rotationY: Math.atan2(nx, nz),
+    edgeIdx: longestIdx,
+    widthScale: fitScale,
+  };
+}
 
-    const projT = ((rawPos[0] - a.xM) * dx + (rawPos[2] - a.zM) * dz) / (len * len);
-    const minT = Math.min(0.49, halfSpan / len);
-    const t = Math.max(minT, Math.min(1 - minT, projT));
-    const ex = a.xM + dx * t;
-    const ez = a.zM + dz * t;
-    const dist = Math.hypot(rawPos[0] - ex, rawPos[2] - ez);
-    if (dist < bestDist) {
-      bestDist = dist;
-      const nx = signed >= 0 ? -dz / len : dz / len;
-      const nz = signed >= 0 ? dx / len : -dx / len;
-      const y = Math.max(0.2, Math.min(roomHeightM - 0.25, rawPos[1]));
-      bestPos = [
-        Math.round((ex + nx * wallInset) * 1000) / 1000,
-        Math.round(y * 1000) / 1000,
-        Math.round((ez + nz * wallInset) * 1000) / 1000,
-      ];
-      bestRotY = Math.atan2(nx, nz);
+/**
+ * Full polygon-aware room layout reconciler invoked whenever a client applies ANY arbitrary/random
+ * drawn room shape. Keeps TV + media console paired cleanly on the feature wall, keeps curtains &
+ * windows clear of return walls, prevents plants/chairs from getting swallowed behind walls or
+ * overlapping each other, and gracefully auto-scales oversized pieces if a drawn pocket is narrow.
+ */
+export function reconcileRoomObjectsToPolygon(
+  doc: SceneDocument,
+  poly: readonly PolyPoint[],
+  ratioX: number,
+  ratioZ: number,
+): void {
+  if (poly.length < 3) return;
+  const { heightM } = doc.room.dimsM;
+  const pb = getPolygonBounds(poly);
+
+  // Identify feature wall edge (same north-most long edge score as Stage.tsx AdaptiveRoomShell)
+  let featureEdgeIdx = 0;
+  let bestScore = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const len = Math.hypot(b.xM - a.xM, b.zM - a.zM);
+    if (len < 0.2) continue;
+    const midZ = (a.zM + b.zM) / 2;
+    const score = -midZ * 2 + len * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      featureEdgeIdx = i;
     }
   }
 
-  return { position: bestPos, rotationY: bestRotY };
+  const allObjs = Object.values(doc.objects).filter(
+    (o) =>
+      o.visible &&
+      o.category !== "floor" &&
+      o.category !== "wall" &&
+      o.category !== "ceiling",
+  );
+
+  // 1. Place wall & window objects first (TV prefers featureEdgeIdx!)
+  let tvEdgePos: { position: [number, number, number]; rotationY: number; edgeIdx: number } | null =
+    null;
+  for (const obj of allObjs) {
+    if (obj.anchor !== "wall" && obj.anchor !== "window") continue;
+    const [ox, oy, oz] = obj.transform.position;
+    const preferred = obj.category === "tv" ? featureEdgeIdx : undefined;
+    const snapped = snapWallObjectToPolygon(
+      obj,
+      [ox * ratioX, oy, oz * ratioZ],
+      poly,
+      heightM,
+      preferred,
+    );
+    obj.transform.position = snapped.position;
+    obj.transform.rotationY = snapped.rotationY;
+    if (snapped.widthScale < 0.999) {
+      obj.transform.scale = [
+        Math.round(obj.transform.scale[0] * snapped.widthScale * 1000) / 1000,
+        obj.transform.scale[1],
+        obj.transform.scale[2],
+      ];
+    }
+    if (obj.category === "tv") {
+      tvEdgePos = snapped;
+    }
+  }
+
+  // 2. Place rugs strictly inside the polygon (allowed beneath floor furniture)
+  for (const obj of allObjs) {
+    if (obj.category !== "rug") continue;
+    const [ox, , oz] = obj.transform.position;
+    const cos = Math.abs(Math.cos(obj.transform.rotationY));
+    const sin = Math.abs(Math.sin(obj.transform.rotationY));
+    const halfX = (obj.dimsM.w * obj.transform.scale[0] * cos + obj.dimsM.d * obj.transform.scale[2] * sin) / 2;
+    const halfZ = (obj.dimsM.w * obj.transform.scale[0] * sin + obj.dimsM.d * obj.transform.scale[2] * cos) / 2;
+    const clamped = clampFootprintInsidePolygon(ox * ratioX, oz * ratioZ, halfX, halfZ, poly, 0.08);
+    obj.transform.position = [
+      Math.round(clamped.x * 1000) / 1000,
+      0.01,
+      Math.round(clamped.z * 1000) / 1000,
+    ];
+  }
+
+  // 3. Place floor solid objects largest-first with strict polygon clearance + anti-overlap separation
+  // Defer tabletop/supported decor (oy > 0.05) until parents move so lamps/vases ride on their table!
+  const parentDeltas = new Map<string, { dx: number; dz: number }>();
+  const floorSolids = allObjs
+    .filter((o) => o.anchor === "floor" && o.category !== "rug" && !(o.category === "decor" && o.transform.position[1] > 0.05))
+    .sort((a, b) => {
+      const areaA = a.dimsM.w * a.transform.scale[0] * a.dimsM.d * a.transform.scale[2];
+      const areaB = b.dimsM.w * b.transform.scale[0] * b.dimsM.d * b.transform.scale[2];
+      return areaB - areaA;
+    });
+
+  const placedBoxes: Box2D[] = [];
+  const step = Math.max(0.2, Math.min(0.3, Math.min(pb.maxX - pb.minX, pb.maxZ - pb.minZ) / 16));
+
+  for (const obj of floorSolids) {
+    const [ox, oy, oz] = obj.transform.position;
+    let desiredX = ox * ratioX;
+    let desiredZ = oz * ratioZ;
+
+    // Pair media console directly underneath TV along the same feature wall edge!
+    if (obj.category === "media-console" && tvEdgePos) {
+      const nx = Math.sin(tvEdgePos.rotationY);
+      const nz = Math.cos(tvEdgePos.rotationY);
+      const inset = (obj.dimsM.d * obj.transform.scale[2]) / 2 + 0.025;
+      desiredX = tvEdgePos.position[0] + nx * inset;
+      desiredZ = tvEdgePos.position[2] + nz * inset;
+      obj.transform.rotationY = tvEdgePos.rotationY;
+    }
+
+    const { padW, padD } = getVisualEdgePadding(obj);
+    let fitted = false;
+
+    for (const sTry of [1.0, 0.88, 0.76, 0.64, 0.52]) {
+      const effW = obj.dimsM.w * obj.transform.scale[0] * sTry;
+      const effD = obj.dimsM.d * obj.transform.scale[2] * sTry;
+      const cos = Math.abs(Math.cos(obj.transform.rotationY));
+      const sin = Math.abs(Math.sin(obj.transform.rotationY));
+      const halfX = (effW * cos + effD * sin) / 2 + padW * 0.6;
+      const halfZ = (effW * sin + effD * cos) / 2 + padD * 0.6;
+
+      // First try exact desired point or nearest non-overlapping point
+      const tryPoint = (cx: number, cz: number): boolean => {
+        if (!isFootprintInsidePolygon(cx, cz, halfX, halfZ, poly, 0.05)) return false;
+        const candidateBox: Box2D = {
+          minX: cx - halfX,
+          maxX: cx + halfX,
+          minZ: cz - halfZ,
+          maxZ: cz + halfZ,
+          minY: 0,
+          maxY: obj.dimsM.h * obj.transform.scale[1],
+        };
+        if (
+          obj.category !== "decor" &&
+          placedBoxes.some((b) => boxesOverlap2D(candidateBox, b, -0.02))
+        ) {
+          return false;
+        }
+        const nextX = Math.round(cx * 1000) / 1000;
+        const nextZ = Math.round(cz * 1000) / 1000;
+        parentDeltas.set(obj.id, { dx: nextX - ox, dz: nextZ - oz });
+        obj.transform.position = [nextX, oy > 0.05 ? oy : 0, nextZ];
+        if (sTry < 0.999) {
+          obj.transform.scale = [
+            Math.round(obj.transform.scale[0] * sTry * 1000) / 1000,
+            obj.transform.scale[1],
+            Math.round(obj.transform.scale[2] * sTry * 1000) / 1000,
+          ];
+        }
+        if (obj.category !== "decor") placedBoxes.push(candidateBox);
+        return true;
+      };
+
+      const direct = clampFootprintInsidePolygon(desiredX, desiredZ, halfX, halfZ, poly, 0.05);
+      if (tryPoint(direct.x, direct.z)) {
+        fitted = true;
+        break;
+      }
+
+      // Scan entire polygon interior to find closest clear non-overlapping slot (never swallowed!)
+      let bestX = 0;
+      let bestZ = 0;
+      let bestDistSq = Infinity;
+      for (let gx = pb.minX + 0.08; gx <= pb.maxX - 0.08; gx += step) {
+        for (let gz = pb.minZ + 0.08; gz <= pb.maxZ - 0.08; gz += step) {
+          if (!isFootprintInsidePolygon(gx, gz, halfX, halfZ, poly, 0.05)) continue;
+          const candidateBox: Box2D = {
+            minX: gx - halfX,
+            maxX: gx + halfX,
+            minZ: gz - halfZ,
+            maxZ: gz + halfZ,
+            minY: 0,
+            maxY: obj.dimsM.h * obj.transform.scale[1],
+          };
+          if (
+            obj.category !== "decor" &&
+            placedBoxes.some((b) => boxesOverlap2D(candidateBox, b, -0.02))
+          ) {
+            continue;
+          }
+          const dSq = (gx - desiredX) ** 2 + (gz - desiredZ) ** 2;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestX = gx;
+            bestZ = gz;
+          }
+        }
+      }
+
+      if (Number.isFinite(bestDistSq) && tryPoint(bestX, bestZ)) {
+        fitted = true;
+        break;
+      }
+    }
+
+    if (!fitted) {
+      // Absolute last resort: deepest interior point inside polygon (still inside walls!)
+      const fallback = clampFootprintInsidePolygon(
+        desiredX,
+        desiredZ,
+        Math.min(0.25, (obj.dimsM.w * obj.transform.scale[0]) / 2),
+        Math.min(0.25, (obj.dimsM.d * obj.transform.scale[2]) / 2),
+        poly,
+        0.04,
+      );
+      const nextX = Math.round(fallback.x * 1000) / 1000;
+      const nextZ = Math.round(fallback.z * 1000) / 1000;
+      parentDeltas.set(obj.id, { dx: nextX - ox, dz: nextZ - oz });
+      obj.transform.position = [nextX, oy > 0.05 ? oy : 0, nextZ];
+    }
+  }
+
+  // 3b. Move tabletop decor with its nearest moved console/table, clamped inside polygon
+  for (const obj of allObjs) {
+    if (!(obj.anchor === "floor" && obj.category === "decor" && obj.transform.position[1] > 0.05)) {
+      continue;
+    }
+    const [ox, oy, oz] = obj.transform.position;
+    let delta = { dx: ox * ratioX - ox, dz: oz * ratioZ - oz };
+    let closestParentDist = 0.85;
+    for (const parent of floorSolids) {
+      const pd = parentDeltas.get(parent.id);
+      if (!pd) continue;
+      const pOldX = parent.transform.position[0] - pd.dx;
+      const pOldZ = parent.transform.position[2] - pd.dz;
+      const d = Math.hypot(ox - pOldX, oz - pOldZ);
+      if (d < closestParentDist) {
+        closestParentDist = d;
+        delta = pd;
+      }
+    }
+    const clamped = clampFootprintInsidePolygon(
+      ox + delta.dx,
+      oz + delta.dz,
+      Math.max(0.08, (obj.dimsM.w * obj.transform.scale[0]) / 2),
+      Math.max(0.08, (obj.dimsM.d * obj.transform.scale[2]) / 2),
+      poly,
+      0.06,
+    );
+    obj.transform.position = [
+      Math.round(clamped.x * 1000) / 1000,
+      oy,
+      Math.round(clamped.z * 1000) / 1000,
+    ];
+  }
+
+  // 4. Ceiling objects stay strictly inside polygon interior
+  for (const obj of allObjs) {
+    if (obj.anchor !== "ceiling") continue;
+    const [ox, , oz] = obj.transform.position;
+    const clamped = clampFootprintInsidePolygon(ox * ratioX, oz * ratioZ, 0.25, 0.25, poly, 0.12);
+    obj.transform.position = [
+      Math.round(clamped.x * 1000) / 1000,
+      heightM,
+      Math.round(clamped.z * 1000) / 1000,
+    ];
+  }
 }
 
 /**

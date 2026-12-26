@@ -16,9 +16,9 @@ import {
   type SceneObject,
 } from "./schema";
 import {
+  reconcileRoomObjectsToPolygon,
   runSpatialFitCheck,
   snapPositionToRoomBounds,
-  snapWallObjectToPolygon,
   type SpatialWarning,
 } from "./spatial";
 
@@ -1248,34 +1248,11 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
       const newHalfW = next.room.dimsM.widthM / 2;
       const newHalfD = next.room.dimsM.depthM / 2;
 
+      if (next.room.customPolygon && next.room.customPolygon.length >= 3) {
+        reconcileRoomObjectsToPolygon(next, next.room.customPolygon, ratioX, ratioZ);
+      } else {
       for (const obj of Object.values(next.objects)) {
         const [ox, oy, oz] = obj.transform.position;
-        if (next.room.customPolygon && next.room.customPolygon.length >= 3) {
-          if (obj.anchor === "wall" || obj.anchor === "window") {
-            const snapped = snapWallObjectToPolygon(
-              obj,
-              [ox * ratioX, oy, oz * ratioZ],
-              next.room.customPolygon,
-              next.room.dimsM.heightM,
-            );
-            obj.transform.position = snapped.position;
-            obj.transform.rotationY = snapped.rotationY;
-            continue;
-          }
-          const scaledPos: [number, number, number] = [
-            ox * ratioX,
-            obj.anchor === "ceiling" ? next.room.dimsM.heightM : oy,
-            oz * ratioZ,
-          ];
-          obj.transform.position = snapPositionToRoomBounds(
-            obj,
-            scaledPos,
-            next.room.dimsM,
-            false,
-            next.room.customPolygon,
-          );
-          continue;
-        }
         if (obj.anchor === "wall" || obj.anchor === "window") {
           const wallInset = Math.min(0.32, Math.max(0.02, (obj.dimsM.d * obj.transform.scale[2]) / 2 + 0.015));
           const cos = Math.cos(obj.transform.rotationY);
@@ -1311,6 +1288,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           ];
           obj.transform.position = snapPositionToRoomBounds(obj, scaledPos, next.room.dimsM, false);
         }
+      }
       }
 
       // Keep openings within new wall spans

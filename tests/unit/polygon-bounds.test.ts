@@ -91,4 +91,41 @@ describe("custom polygon room boundary enforcement", () => {
       ),
     ).toBe(true);
   });
+
+  it("keeps ALL objects strictly inside arbitrary random diagonal/notched 7-wall polygons", () => {
+    const RANDOM_7_WALL_POLY = [
+      { xM: -2.6, zM: -2.0 },
+      { xM: 0.4, zM: -2.0 },
+      { xM: 0.4, zM: -0.9 },
+      { xM: 2.5, zM: -0.4 },
+      { xM: 2.2, zM: 2.1 },
+      { xM: -0.8, zM: 2.1 },
+      { xM: -2.6, zM: 0.8 },
+    ];
+    const doc = buildSceneDocument("single-bedroom-parlour", "living", "quiet-luxury");
+    const res = executeCommand(doc, {
+      type: "resize_room",
+      widthM: 5.1,
+      depthM: 4.1,
+      heightM: 2.9,
+      wallMode: "expand",
+      customPolygon: RANDOM_7_WALL_POLY,
+    });
+    expect(res.ok).toBe(true);
+
+    for (const obj of Object.values(res.nextDoc.objects)) {
+      if (!obj.visible) continue;
+      if (obj.category === "floor" || obj.category === "wall" || obj.category === "ceiling") {
+        continue;
+      }
+      expect(
+        isPointInPolygon(
+          obj.transform.position[0],
+          obj.transform.position[2],
+          RANDOM_7_WALL_POLY,
+        ),
+        `${obj.label} (${obj.category}) escaped random 7-wall room at (${obj.transform.position[0]}, ${obj.transform.position[2]})`,
+      ).toBe(true);
+    }
+  });
 });
