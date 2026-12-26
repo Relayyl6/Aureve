@@ -15,6 +15,7 @@ type EmberSpark = {
 };
 
 const LEGAL_LINKS = [
+  { label: "Art Gallery", href: "/gallery" },
   { label: copy.footer.privacyLabel, href: "/privacy" },
   { label: copy.footer.termsLabel, href: "/terms" },
   { label: "Credits", href: "/credits" },

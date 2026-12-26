@@ -21,12 +21,6 @@ export type GalleryThemeCard = {
   washHex: string;
 };
 
-const LazyCollectionLineStage = lazy(() =>
-  import("@/components/gallery/CollectionLineStage").then((m) => ({
-    default: m.CollectionLineStage,
-  })),
-);
-
 const LazyGalleryListView = lazy(() =>
   import("@/components/gallery/GalleryListView").then((m) => ({
     default: m.GalleryListView,
@@ -138,7 +132,6 @@ export function GalleryOfRoomsHero({
   const [fallbackIndex, setFallbackIndex] = useState(0);
   const [fallbackZoomed, setFallbackZoomed] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
-  const [collectionTheme, setCollectionTheme] = useState<GalleryThemeCard | null>(null);
 
   const [telemetry, setTelemetry] = useState<GalleryTelemetry>({
     state: "WALKING",
@@ -167,9 +160,11 @@ export function GalleryOfRoomsHero({
   const [heroInView, setHeroInView] = useState(true);
   const nightMode = appearance === "burgundy";
 
-  const openCollectionBySeriesId = (seriesId: string) => {
-    const found = themes.find((t) => t.id === seriesId) ?? themes[0]!;
-    setCollectionTheme(found);
+  const enterRoomBySeriesId = (seriesId: string) => {
+    const target = `/visualise#theme=${encodeURIComponent(seriesId)}`;
+    if (typeof window !== "undefined") {
+      window.location.href = new URL(target, window.location.origin).toString();
+    }
   };
 
   // Mount WebGL2 curved gallery controller once (never torn down when toggling LIST view per T9)
@@ -196,12 +191,10 @@ export function GalleryOfRoomsHero({
           isReduced,
           onTelemetry: (next) => setTelemetry(next),
           onOpenItem: (item) => {
-            const found = themes.find((t) => t.id === item.seriesId) ?? themes[0]!;
-            setCollectionTheme(found);
+            enterRoomBySeriesId(item.seriesId);
           },
           onOpenRoom: (seriesId) => {
-            const url = new URL(`/visualise#theme=${encodeURIComponent(seriesId)}`, window.location.origin);
-            window.location.href = url.toString();
+            enterRoomBySeriesId(seriesId);
           },
           onFocusRouteChange: (slug) => {
             const targetHash = slug ? `#focus=${encodeURIComponent(slug)}` : "";
@@ -315,8 +308,8 @@ export function GalleryOfRoomsHero({
   }, []);
 
   useEffect(() => {
-    controllerRef.current?.setPaused(!heroInView || view === "list" || collectionTheme !== null);
-  }, [heroInView, view, collectionTheme]);
+    controllerRef.current?.setPaused(!heroInView || view === "list");
+  }, [heroInView, view]);
 
   // T6: Smooth 1 - exp(-dt * 14) pointer-following chip loop writing transform straight to DOM
   useEffect(() => {
@@ -355,7 +348,7 @@ export function GalleryOfRoomsHero({
 
   // Intercept wheel over gallery hero only when seated cleanly at page top
   useEffect(() => {
-    if (view !== "gallery" || collectionTheme) return;
+    if (view !== "gallery") return;
     const section = sectionRef.current;
     if (!section) return;
 
@@ -406,11 +399,10 @@ export function GalleryOfRoomsHero({
 
     section.addEventListener("wheel", onWheel, { passive: false });
     return () => section.removeEventListener("wheel", onWheel);
-  }, [view, collectionTheme, themes.length]);
+  }, [view, themes.length]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (collectionTheme) return;
       if (e.key.toLowerCase() === "d" && (e.shiftKey || e.altKey)) {
         if (process.env.NODE_ENV !== "production") {
           e.preventDefault();
@@ -437,7 +429,7 @@ export function GalleryOfRoomsHero({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [collectionTheme, themes.length]);
+  }, [themes.length]);
 
   const fallbackTheme = themes[fallbackIndex % themes.length] ?? themes[0]!;
   const isFocusedMode =
@@ -453,11 +445,11 @@ export function GalleryOfRoomsHero({
   const isHoveredSeriesCard = hoveredItem?.kind === "series-card";
 
   const chipLabel =
-    !collectionTheme && telemetry.hoveredArtworkId
+    telemetry.hoveredArtworkId
       ? isHoveredSeriesCard
         ? "ENTER 3D ROOM"
         : telemetry.focusedArtworkId && telemetry.hoveredArtworkId === telemetry.focusedArtworkId
-          ? "OPEN THE COLLECTION"
+          ? "ENTER 3D ROOM"
           : "LOOK CLOSER"
       : null;
 
@@ -541,8 +533,8 @@ export function GalleryOfRoomsHero({
         </div>
       </div>
 
-      {/* T0 Debug Overlay (stripped in production builds; hidden while Collection overlay is active) */}
-      {process.env.NODE_ENV !== "production" && showDebug && view === "gallery" && !collectionTheme ? (
+      {/* T0 Debug Overlay (stripped in production builds) */}
+      {process.env.NODE_ENV !== "production" && showDebug && view === "gallery" ? (
         <div
           data-testid="hall-debug-overlay"
           className={`pointer-events-none fixed left-5 top-[152px] z-40 rounded-lg border px-3.5 py-2.5 font-micro text-[10px] leading-[1.6] backdrop-blur-md ${
@@ -584,7 +576,7 @@ export function GalleryOfRoomsHero({
               themes={themes}
               activeSeriesId={activeSeriesId}
               nightMode={nightMode}
-              onOpenCollection={openCollectionBySeriesId}
+              onOpenCollection={enterRoomBySeriesId}
             />
           </Suspense>
         </ListViewErrorBoundary>
@@ -644,7 +636,7 @@ export function GalleryOfRoomsHero({
                     e.stopPropagation();
                     setFallbackIndex(idx);
                     if (fallbackZoomed && fallbackIndex === idx) {
-                      openCollectionBySeriesId(t.id);
+                      enterRoomBySeriesId(t.id);
                     } else {
                       setFallbackZoomed(true);
                     }
@@ -806,9 +798,8 @@ export function GalleryOfRoomsHero({
               );
             })()}
             <div className="flex shrink-0 flex-wrap items-center gap-2.5 md:pb-1">
-              <button
-                type="button"
-                onClick={() => openCollectionBySeriesId(activeSeriesId)}
+              <Link
+                href={`/visualise#theme=${encodeURIComponent(activeSeriesId)}`}
                 className={`pointer-events-auto inline-flex min-h-[36px] whitespace-nowrap items-center gap-1.5 border-b pb-0.5 font-micro text-[10px] tracking-[0.14em] uppercase transition-colors sm:min-h-0 sm:text-[10.5px] ${
                   nightMode
                     ? "border-[var(--gold-400)]/85 text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
@@ -816,7 +807,7 @@ export function GalleryOfRoomsHero({
                 }`}
               >
                 ENTER THE COLLECTION →
-              </button>
+              </Link>
             </div>
           </div>
         </div>
@@ -854,15 +845,6 @@ export function GalleryOfRoomsHero({
           )}
         </div>
       </div>
-
-      {collectionTheme ? (
-        <Suspense fallback={null}>
-          <LazyCollectionLineStage
-            theme={collectionTheme}
-            onBack={() => setCollectionTheme(null)}
-          />
-        </Suspense>
-      ) : null}
     </section>
   );
 }

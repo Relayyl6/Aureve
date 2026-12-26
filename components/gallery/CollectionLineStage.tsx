@@ -55,16 +55,25 @@ function clamp(v: number, lo: number, hi: number): number {
  * Reduced-motion behaviour: defaults to List view, disables sway & entrance drop, snaps in 200ms.
  */
 export function CollectionLineStage({
-  theme,
+  theme: initialTheme,
   onBack,
+  mode = "standalone",
+  allThemes,
+  onSelectSpace,
 }: {
   theme: CollectionThemeSummary;
   onBack: () => void;
+  mode?: "standalone" | "studio-switcher";
+  allThemes?: readonly CollectionThemeSummary[];
+  onSelectSpace?: (opts: { themeId: string; accentHex?: string }) => void;
 }) {
   const { isReduced } = useMotionLevel();
   const appearance = useAppearanceMode();
   const isDark = appearance === "burgundy";
   const customArtUrl = useCustomArtUrl();
+  const [selectedTheme, setSelectedTheme] = useState<CollectionThemeSummary>(initialTheme);
+  const theme = selectedTheme;
+  const isSwitcher = mode === "studio-switcher";
   const [view, setView] = useState<"gallery" | "list">(isReduced ? "list" : "gallery");
   const [activeIdx, setActiveIdx] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -502,35 +511,106 @@ export function CollectionLineStage({
       ref={modalRef}
       role="dialog"
       aria-modal="true"
-      aria-label={`${theme.name} collection`}
+      aria-label={isSwitcher ? "Switch 3D space" : `${theme.name} collection`}
       data-lenis-prevent
-      className={`fixed inset-0 z-30 overflow-hidden pt-[74px] transition-colors duration-300 sm:pt-[88px] ${
+      className={`fixed inset-0 ${isSwitcher ? "z-[55]" : "z-30"} overflow-hidden pt-[74px] transition-colors duration-300 sm:pt-[88px] ${
         isDark
           ? "bg-[var(--burgundy-950)] text-[var(--ivory-50)]"
           : "bg-[#F6F2EA] text-[#2A0C16]"
       }`}
     >
-      {/* Unified Single-Source Top Row: mobile puts ← All collections left + ViewToggle right; desktop centers All collections & floats ViewToggle top-right */}
+      {/* Unified Single-Source Top Row: Return / Close + Wall Art Gallery link + ViewToggle */}
       <div className="relative z-30 mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 pt-1 sm:justify-center sm:px-6 sm:pt-3">
         <button
           type="button"
           onClick={onBack}
-          className={`font-micro inline-flex min-h-[36px] items-center gap-1.5 text-[10.5px] tracking-[0.16em] uppercase transition-colors sm:min-h-0 sm:text-[12px] sm:tracking-[0.18em] ${
+          className={`font-micro inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-[10.5px] tracking-[0.16em] uppercase transition-colors sm:min-h-0 sm:text-[12px] sm:tracking-[0.18em] ${
             isDark
               ? "text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
               : "text-[#7A5E35] hover:text-[#2A0C16]"
           }`}
         >
           <span aria-hidden="true">←</span>
-          <span>ALL COLLECTIONS</span>
+          <span>{isSwitcher ? "RETURN TO ROOM" : "ALL COLLECTIONS"}</span>
         </button>
 
-        <div className="sm:pointer-events-none sm:fixed sm:inset-x-0 sm:top-[92px] sm:z-30 sm:flex sm:justify-end sm:px-12">
+        <div className="flex items-center gap-2 sm:pointer-events-none sm:fixed sm:inset-x-0 sm:top-[92px] sm:z-30 sm:flex sm:justify-end sm:px-12">
+          {isSwitcher ? (
+            <Link
+              href="/gallery"
+              onClick={onBack}
+              className={`font-micro pointer-events-auto hidden items-center gap-1 border-b pb-0.5 text-[10.5px] tracking-[0.14em] uppercase transition-colors md:inline-flex ${
+                isDark
+                  ? "border-[var(--gold-400)]/45 text-[var(--gold-300)] hover:text-[var(--ivory-50)]"
+                  : "border-[#2A0C16]/30 text-[#2A0C16]/80 hover:border-[#4A0E1E] hover:text-[#4A0E1E]"
+              }`}
+            >
+              <span>Wall Art Gallery</span>
+              <span aria-hidden="true">↗</span>
+            </Link>
+          ) : null}
           <div className="sm:pointer-events-auto">
             <ViewToggle view={view} onChange={setView} surface={isDark ? "dark" : "light"} />
           </div>
+          {isSwitcher ? (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Close room switcher"
+              className={`pointer-events-auto inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border text-base leading-none transition-colors ${
+                isDark
+                  ? "border-[var(--gold-400)]/35 text-[var(--ivory-50)] hover:bg-[var(--burgundy-800)]"
+                  : "border-[#2A0C16]/25 text-[#2A0C16] hover:bg-[#EAE1D3]"
+              }`}
+            >
+              ×
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {/* Collection Switcher Rail (studio-switcher mode lets visitors hop across all collections seamlessly) */}
+      {isSwitcher && allThemes && allThemes.length > 1 ? (
+        <div className="relative z-30 mx-auto mt-2 max-w-[1080px] px-4 sm:px-6">
+          <div
+            role="tablist"
+            aria-label="Browse room collections"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:justify-center"
+          >
+            {allThemes.map((item) => {
+              const active = item.id === theme.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setSelectedTheme(item);
+                    setActiveIdx(0);
+                    activeIdxRef.current = 0;
+                    simRef.current.x = 0;
+                    simRef.current.targetX = 0;
+                    simRef.current.v = 0;
+                    nudgeSheets();
+                  }}
+                  className={`font-micro shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-3 py-1 text-[10px] tracking-[0.12em] uppercase transition-colors ${
+                    active
+                      ? isDark
+                        ? "border-[var(--gold-400)] bg-[var(--gold-400)] text-[var(--burgundy-950)]"
+                        : "border-[#2A0C16] bg-[#2A0C16] text-[#FAF9F6]"
+                      : isDark
+                        ? "border-[var(--gold-400)]/22 text-[var(--ivory-50)]/72 hover:border-[var(--gold-400)]/55 hover:text-[var(--ivory-50)]"
+                        : "border-[#2A0C16]/16 text-[#2A0C16]/72 hover:border-[#2A0C16]/45 hover:text-[#2A0C16]"
+                  }`}
+                >
+                  {item.name.replace("Personalised Lifestyle: ", "")}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* Centered Collection Header: Calm Title, 1-line Description & Sleek Action Pill Bar */}
       <div className="relative z-20 mx-auto flex max-w-[960px] flex-col items-center px-4 pt-1.5 text-center sm:px-6 sm:pt-1.5">
@@ -757,16 +837,30 @@ export function CollectionLineStage({
                     </p>
                   </div>
                 </div>
-                <Link
-                  href={`/visualise#theme=${encodeURIComponent(theme.id)}&accent=${encodeURIComponent(look.accentHex)}`}
-                  className={`inline-flex min-h-[40px] items-center rounded-full border px-4 text-xs transition-colors ${
-                    isDark
-                      ? "border-[color-mix(in_srgb,var(--gold-400)_60%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
-                      : "border-[#B88B44]/55 text-[#5E411A] hover:bg-[#EFE7D8]"
-                  }`}
-                >
-                  Open in 3D →
-                </Link>
+                {onSelectSpace ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSpace({ themeId: theme.id, accentHex: look.accentHex })}
+                    className={`inline-flex min-h-[40px] cursor-pointer items-center rounded-full border px-4 text-xs transition-colors ${
+                      isDark
+                        ? "border-[color-mix(in_srgb,var(--gold-400)_60%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
+                        : "border-[#B88B44]/55 text-[#5E411A] hover:bg-[#EFE7D8]"
+                    }`}
+                  >
+                    Load in 3D →
+                  </button>
+                ) : (
+                  <Link
+                    href={`/visualise#theme=${encodeURIComponent(theme.id)}&accent=${encodeURIComponent(look.accentHex)}`}
+                    className={`inline-flex min-h-[40px] items-center rounded-full border px-4 text-xs transition-colors ${
+                      isDark
+                        ? "border-[color-mix(in_srgb,var(--gold-400)_60%,transparent)] text-[var(--gold-300)] hover:bg-[var(--burgundy-800)]"
+                        : "border-[#B88B44]/55 text-[#5E411A] hover:bg-[#EFE7D8]"
+                    }`}
+                  >
+                    Open in 3D →
+                  </Link>
+                )}
               </li>
             ))}
           </ul>
@@ -1052,6 +1146,11 @@ export function CollectionLineStage({
                           Math.round((simRef.current.x - rel) / pitch) * pitch;
                         simRef.current.v = 0;
                         simRef.current.lastInputTime = performance.now();
+                        return;
+                      }
+                      if (onSelectSpace) {
+                        e.preventDefault();
+                        onSelectSpace({ themeId: theme.id, accentHex: look.accentHex });
                       }
                     }}
                     style={{

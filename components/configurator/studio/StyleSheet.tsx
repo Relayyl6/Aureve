@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo } from "react";
 import { Check, Lamp, Moon, RotateCcw, Sun, Sunrise, X } from "lucide-react";
 import { OwnerRenterToggle } from "@/components/configurator/panels/OwnerRenterToggle";
@@ -374,7 +375,25 @@ export function StyleSheet({
             </section>
           ) : null}
 
-          {/* 4. 1-Tap Reset */}
+          {/* 4. Wall Art Gallery Wing & 1-Tap Reset */}
+          <section
+            aria-label="Wall Art Gallery"
+            className={`flex items-center justify-between gap-3 border-t pt-4 ${glass.divider}`}
+          >
+            <div>
+              <p className={`font-micro text-[10px] ${glass.muted}`}>Art Wing</p>
+              <p className={`mt-0.5 text-xs ${glass.heading}`}>Curated wall plates for your 3D room</p>
+            </div>
+            <Link
+              href="/gallery"
+              onClick={onClose}
+              className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 font-mono text-[10px] tracking-[0.14em] uppercase transition-colors ${glass.divider} ${glass.inactivePill}`}
+            >
+              <span>Wall Art Gallery</span>
+              <span aria-hidden="true">↗</span>
+            </Link>
+          </section>
+
           {!readOnly ? (
             <section
               aria-label="Room reset"

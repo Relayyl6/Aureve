@@ -1,10 +1,16 @@
 "use client";
 
-import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ElongatedO } from "@/components/brand/ElongatedO";
 import type { LookbookPhotoItem } from "@/lib/lookbook/server-catalog";
+import { getLookbookDirectionTag } from "@/lib/lookbook/study-notes";
 import { useMotionLevel } from "@/lib/motion/useMotionLevel";
+
+const LazyLookbookStudyModal = lazy(() =>
+  import("@/components/marketing/LookbookStudyModal").then((m) => ({
+    default: m.LookbookStudyModal,
+  })),
+);
 
 type DecodedItem = LookbookPhotoItem & { uid: string };
 
@@ -150,6 +156,7 @@ export function LookbookSection() {
   const headerRef = useRef<HTMLDivElement>(null);
 
   const [columns, setColumns] = useState<BentoColumnLayout[]>([]);
+  const [inspectedItem, setInspectedItem] = useState<LookbookPhotoItem | null>(null);
 
   const columnsRef = useRef<BentoColumnLayout[]>([]);
   const decodedBufferRef = useRef<DecodedItem[]>([]);
@@ -500,45 +507,53 @@ export function LookbookSection() {
   const resolveImgSrc = (src: string) =>
     vwRef.current < 640 ? src.replace("w=960&q=78", "w=520&q=72") : src;
 
-  const renderTile = (item: DecodedItem, flexBasisStyle?: React.CSSProperties) => (
-    <Link
-      key={item.uid}
-      href={item.href}
-      draggable={false}
-      onClick={(e) => {
-        if (holdMetaRef.current.suppressNextClick) {
-          e.preventDefault();
-        }
-      }}
-      onContextMenu={(e) => e.preventDefault()}
-      style={flexBasisStyle}
-      className="group relative flex min-h-0 flex-1 overflow-hidden rounded-[12px] bg-[var(--surface-media)]"
-    >
-      <img
-        src={resolveImgSrc(item.imageSrc)}
-        alt={item.label}
-        loading="lazy"
-        decoding="async"
+  const renderTile = (item: DecodedItem, flexBasisStyle?: React.CSSProperties) => {
+    const dirTag = getLookbookDirectionTag(item);
+    return (
+      <button
+        key={item.uid}
+        type="button"
         draggable={false}
-        className="h-full w-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.04]"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-black/72 via-black/26 to-transparent opacity-85 transition-opacity duration-300 group-hover:opacity-100"
-      />
-      <div className="pointer-events-none absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 text-[#FAF9F6]">
-        <div className="min-w-0">
-          <p className="font-display truncate text-base leading-tight sm:text-lg">{item.label}</p>
-          <p className="mt-0.5 font-mono text-[9.5px] tracking-[0.14em] uppercase text-white/75">
-            {item.detail}
-          </p>
-        </div>
-        <span className="shrink-0 font-mono text-[10px] tabular-nums tracking-[0.12em] text-[#E3C27A]">
-          {item.index} →
+        onClick={(e) => {
+          if (holdMetaRef.current.suppressNextClick) {
+            e.preventDefault();
+            return;
+          }
+          setInspectedItem(item);
+        }}
+        onContextMenu={(e) => e.preventDefault()}
+        aria-label={`Inspect Study ${item.index}: ${item.label}`}
+        style={flexBasisStyle}
+        className="group relative flex min-h-0 flex-1 cursor-pointer overflow-hidden rounded-[6px] border border-[var(--border-subtle)]/40 bg-[var(--surface-media)] text-left"
+      >
+        <img
+          src={resolveImgSrc(item.imageSrc)}
+          alt={item.label}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className="h-full w-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] motion-safe:group-hover:scale-[1.03]"
+        />
+        {/* Subtle Corner Index Tag */}
+        <span className="pointer-events-none absolute top-3 left-3 border border-white/25 bg-black/45 px-2.5 py-1 font-mono text-[9.5px] tracking-[0.18em] uppercase text-[#FAF9F6]/90 backdrop-blur-sm">
+          {item.index} / {dirTag}
         </span>
-      </div>
-    </Link>
-  );
+
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/72 via-black/22 to-transparent opacity-85 transition-opacity duration-300 group-hover:opacity-100"
+        />
+        <div className="pointer-events-none absolute inset-x-3.5 bottom-3 flex items-end justify-between gap-2 text-[#FAF9F6]">
+          <p className="font-display min-w-0 truncate text-base leading-tight sm:text-lg">
+            {item.label}
+          </p>
+          <span className="shrink-0 font-mono text-[10px] tracking-[0.14em] uppercase text-[#E3C27A] opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100">
+            Inspect Study +
+          </span>
+        </div>
+      </button>
+    );
+  };
 
   return (
     <section
@@ -547,23 +562,26 @@ export function LookbookSection() {
       aria-labelledby="lookbook-heading"
       className="relative h-[100svh] min-h-[560px] w-full overflow-hidden bg-[var(--surface-page)] sm:min-h-[640px]"
     >
-      {/* Floating Top-Left Monumental Editorial Header (2-line compact on mobile so shrink zone sits mid-left; single-line on sm+) */}
+      {/* Floating Top-Left Editorial Header Hierarchy (Zero Clutter, preserves "The Lookbook" identity) */}
       <div
         ref={headerRef}
-        className="pointer-events-none absolute top-14 left-4 z-20 w-fit max-w-[92vw] sm:top-20 sm:left-10"
+        className="pointer-events-none absolute top-14 left-4 z-20 w-fit max-w-[92vw] sm:top-16 sm:left-10"
       >
-        <p className="font-mono text-[9.5px] tracking-[0.2em] uppercase text-[#7A5E35] sm:text-[10.5px] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
-          Spaces & Objects Across the Home
+        <p className="font-mono text-[9.5px] tracking-[0.22em] uppercase text-[#7A5E35] sm:text-[10.5px] [[data-appearance=burgundy]_&]:text-[#E3C27A]">
+          CONCEPT STUDIES — VOL. 01
         </p>
         <h2
           id="lookbook-heading"
-          className="group mt-1 font-display text-[clamp(2.45rem,11.5vw,5.4rem)] leading-[0.9] font-semibold tracking-[-0.025em] text-[var(--text-primary)] drop-shadow-[0_2px_18px_rgba(250,249,246,0.92)] sm:mt-1.5 sm:whitespace-nowrap sm:text-[clamp(2.6rem,6.4vw,5.4rem)] sm:leading-[0.94] [[data-appearance=burgundy]_&]:drop-shadow-[0_4px_24px_rgba(20,5,10,0.88)]"
+          className="group mt-1 font-display text-[clamp(2.4rem,11vw,5.2rem)] leading-[0.9] font-semibold tracking-[-0.025em] text-[var(--text-primary)] drop-shadow-[0_2px_18px_rgba(250,249,246,0.92)] sm:mt-1.5 sm:whitespace-nowrap sm:text-[clamp(2.55rem,6.1vw,5.2rem)] sm:leading-[0.94] [[data-appearance=burgundy]_&]:drop-shadow-[0_4px_24px_rgba(20,5,10,0.88)]"
         >
           <span className="block sm:inline">The </span>
           <span className="block sm:inline">
             L<ElongatedO label="o" strokeWidth={5.2} />okbook
           </span>
         </h2>
+        <p className="mt-1.5 max-w-[36ch] text-[11.5px] leading-snug text-[var(--text-secondary)] sm:max-w-[54ch] sm:text-[13px]">
+          Curated spatial directions exploring how personality, light, and material converge.
+        </p>
       </div>
 
       {/* Full-Viewport-Height Edge-to-Edge Bento Infinite Marquee (hover keeps gliding; press & hold pauses) */}
@@ -621,6 +639,15 @@ export function LookbookSection() {
           })}
         </div>
       </div>
+
+      {inspectedItem ? (
+        <Suspense fallback={null}>
+          <LazyLookbookStudyModal
+            item={inspectedItem}
+            onClose={() => setInspectedItem(null)}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

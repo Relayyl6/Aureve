@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeftRight,
   ArrowRight,
   Camera,
   Check,
   ChevronDown,
-  Home,
   Lamp,
   LayoutGrid,
   Moon,
@@ -54,6 +54,7 @@ export type ActiveStudioPanel =
   | "drawer"
   | "qr"
   | "capture"
+  | "switcher"
   | "themes"
   | "items"
   | "lighting";
@@ -118,6 +119,7 @@ type StudioToolbarProps = {
   onSelectObject?: (objectId: string) => void;
   onSelectTheme?: (themeId: string) => void;
   onOpenAi?: () => void;
+  onOpenSpaceSwitcher?: () => void;
   managedSheetsExternally?: boolean;
 };
 
@@ -162,6 +164,7 @@ export function StudioToolbar({
   onSelectObject,
   onSelectTheme,
   onOpenAi,
+  onOpenSpaceSwitcher,
   managedSheetsExternally = false,
 }: StudioToolbarProps) {
   const desktopClusterRef = useRef<HTMLDivElement>(null);
@@ -198,10 +201,6 @@ export function StudioToolbar({
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [isLegacyPopoverOpen, onSetActivePanel]);
 
-  const houseInfo = ALL_HOUSE_TYPES.find(
-    (h) => h.id === (sceneDoc?.houseType ?? "single-bedroom-parlour"),
-  );
-  const houseShortName = houseInfo?.shortName ?? "Room & Parlour";
   const activeRoomDisplayName = sceneDoc?.room.name ?? activeRoomPack.name;
   const shortThemeName = activeTheme.name.replace("Personalised Lifestyle: ", "");
   const stageText = isDark ? "text-[var(--ivory-50)]" : "text-[#2A0C16]";
@@ -252,19 +251,27 @@ export function StudioToolbar({
     <>
       {/* Top Floating Chrome Row */}
       <div className="pointer-events-none fixed inset-x-2 top-[calc(var(--studio-top,72px)+8px)] z-20 flex items-center justify-between gap-2 md:inset-x-6">
-        {/* Top-left: Active House Type + Room Name pill */}
+        {/* Top-left: Interactive "Switch Space" Collection/Room Pill (opens Hanging-Clip Room Switcher overlay) */}
         <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
           <button
             type="button"
-            aria-expanded={activePanel === "room"}
+            aria-expanded={activePanel === "switcher"}
             aria-haspopup="dialog"
-            onClick={() => togglePanel("room")}
-            aria-label={`Active space: ${houseShortName}, ${activeRoomDisplayName}. Change house type or room`}
-            className={`glass-surface-stage glass-surface-interactive inline-flex min-h-[44px] min-w-0 max-w-[210px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors sm:max-w-[300px] sm:px-3.5 ${stageText}`}
+            onClick={() => (onOpenSpaceSwitcher ? onOpenSpaceSwitcher() : togglePanel("switcher"))}
+            aria-label={`Active space: ${shortThemeName}, ${activeRoomDisplayName}. Switch space`}
+            className={`glass-surface-stage glass-surface-interactive inline-flex min-h-[44px] min-w-0 max-w-[230px] items-center gap-2 rounded-full px-3 text-xs font-medium transition-colors sm:max-w-[360px] sm:px-4 ${stageText}`}
           >
-            <Home size={14} aria-hidden="true" className="shrink-0 opacity-80" />
+            <ArrowLeftRight size={13} aria-hidden="true" className="shrink-0 opacity-75" />
             <span className="truncate">
-              {houseShortName} · {activeRoomDisplayName}
+              {shortThemeName}
+              <span className="hidden opacity-60 sm:inline"> · {activeRoomDisplayName}</span>
+            </span>
+            <span
+              className={`hidden shrink-0 border-l pl-2 font-mono text-[9.5px] tracking-[0.14em] uppercase opacity-70 md:inline ${
+                isDark ? "border-white/20" : "border-[#2A0C16]/18"
+              }`}
+            >
+              Switch Space
             </span>
             <ChevronDown size={13} aria-hidden="true" className="shrink-0 opacity-70" />
           </button>

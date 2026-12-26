@@ -99,6 +99,12 @@ const AiAssistantPanel = dynamic(
   { ssr: false },
 );
 
+const CollectionLineStage = dynamic(
+  () =>
+    import("@/components/gallery/CollectionLineStage").then((m) => m.CollectionLineStage),
+  { ssr: false },
+);
+
 type ConfiguratorShellProps = {
   readOnly?: boolean;
   initialThemeId?: string;
@@ -1291,6 +1297,7 @@ export function ConfiguratorShell({
         onSelectObject={handleSelectObject}
         onSelectTheme={handleThemeSwitch}
         onOpenAi={() => setStudioPanel("ai")}
+        onOpenSpaceSwitcher={() => setStudioPanel("switcher")}
       />
 
       {/* First-visit dismissible concise studio hint */}
@@ -1426,6 +1433,35 @@ export function ConfiguratorShell({
           open={activePanel === "qr"}
           url={shareUrl}
           onClose={() => setActivePanel((prev) => (prev === "qr" ? null : prev))}
+        />
+      ) : null}
+
+      {/* Repurposed Hanging-Clip Screen as In-Between "Switch Space" Full-Screen Overlay */}
+      {activePanel === "switcher" ? (
+        <CollectionLineStage
+          mode="studio-switcher"
+          theme={{
+            id: activeTheme.id,
+            name: activeTheme.name,
+            tagline: activeTheme.tagline,
+            accentHex: activeTheme.accentHex,
+            washHex: activeTheme.washHex,
+          }}
+          allThemes={GALLERY_PREFERENCE_THEMES.map(
+            ({ id, name, tagline, accentHex, washHex }) => ({
+              id,
+              name,
+              tagline,
+              accentHex,
+              washHex,
+            }),
+          )}
+          onBack={() => setActivePanel(null)}
+          onSelectSpace={({ themeId, accentHex }) => {
+            handleThemeSwitch(themeId);
+            if (accentHex) setAccentOverride(accentHex);
+            setActivePanel(null);
+          }}
         />
       ) : null}
     </div>

@@ -11,8 +11,98 @@ export type LookbookPhotoItem = {
 
 export const SERVER_LOOKBOOK_CATALOG: readonly LookbookPhotoItem[] = [
   {
-    "id": "lb-001",
+    "id": "lb-studio-01",
     "index": "01",
+    "label": "Golden Age Cinema Salon",
+    "detail": "Film · Screening Lounge",
+    "imageSrc": "/images/gallery/film-cinema.jpg",
+    "href": "/visualise?room=parlour&theme=lifestyle-film",
+    "aspectClass": "h-[46vh] sm:h-[54vh] aspect-[4/5]"
+  },
+  {
+    "id": "lb-studio-02",
+    "index": "02",
+    "label": "Quarter-Sawn Oak Sanctuary",
+    "detail": "Heritage · Architectural Oak",
+    "imageSrc": "/images/gallery/oak-heritage.jpg",
+    "href": "/visualise?room=parlour&theme=oak-heritage",
+    "aspectClass": "h-[40vh] sm:h-[46vh] aspect-[5/4]"
+  },
+  {
+    "id": "lb-studio-03",
+    "index": "03",
+    "label": "Vinyl & Acoustic Listening Room",
+    "detail": "Music · Analog Lounge",
+    "imageSrc": "/images/gallery/music-vinyl.jpg",
+    "href": "/visualise?room=parlour&theme=lifestyle-music",
+    "aspectClass": "h-[48vh] sm:h-[56vh] aspect-[3/4]"
+  },
+  {
+    "id": "lb-studio-04",
+    "index": "04",
+    "label": "Shibuya Collector Study",
+    "detail": "Anime · Backlit Joinery",
+    "imageSrc": "/images/gallery/anime-shibuya.jpg",
+    "href": "/visualise?room=parlour&theme=anime",
+    "aspectClass": "h-[42vh] sm:h-[49vh] aspect-[4/3]"
+  },
+  {
+    "id": "lb-studio-05",
+    "index": "05",
+    "label": "Tailored Match-Day Lounge",
+    "detail": "Sports · Oxblood Velvet",
+    "imageSrc": "/images/gallery/sports-red.jpg",
+    "href": "/visualise?room=parlour&theme=sports",
+    "aspectClass": "h-[46vh] sm:h-[54vh] aspect-[4/5]"
+  },
+  {
+    "id": "lb-studio-06",
+    "index": "06",
+    "label": "Washi Plaster & Quiet Ash",
+    "detail": "Minimalism · Japandi",
+    "imageSrc": "/images/gallery/japandi-washi.jpg",
+    "href": "/visualise?room=parlour&theme=japandi",
+    "aspectClass": "h-[40vh] sm:h-[46vh] aspect-[5/4]"
+  },
+  {
+    "id": "lb-studio-07",
+    "index": "07",
+    "label": "Burgundy Velvet Salon",
+    "detail": "Luxury · Sculptural Seating",
+    "imageSrc": "/images/gallery/luxury-velvet.jpg",
+    "href": "/visualise?room=parlour&theme=contemporary-luxury",
+    "aspectClass": "h-[48vh] sm:h-[56vh] aspect-[3/4]"
+  },
+  {
+    "id": "lb-studio-08",
+    "index": "08",
+    "label": "Private Gallery Residence",
+    "detail": "Art · Curated Wall Sightlines",
+    "imageSrc": "/images/gallery/art-gallery.jpg",
+    "href": "/visualise?room=parlour&theme=lifestyle-art",
+    "aspectClass": "h-[42vh] sm:h-[49vh] aspect-[4/3]"
+  },
+  {
+    "id": "lb-studio-09",
+    "index": "09",
+    "label": "Kyoto Hinoki Reading Nook",
+    "detail": "Anime · Quiet Architecture",
+    "imageSrc": "/images/gallery/anime-kyoto.jpg",
+    "href": "/visualise?room=parlour&theme=anime",
+    "aspectClass": "h-[46vh] sm:h-[54vh] aspect-[4/5]"
+  },
+  {
+    "id": "lb-studio-10",
+    "index": "10",
+    "label": "Atelier Blank Canvas Study",
+    "detail": "Atelier · Bespoke Shell",
+    "imageSrc": "/images/gallery/bespoke-atelier.jpg",
+    "href": "/visualise?room=parlour&theme=bespoke",
+    "aspectClass": "h-[40vh] sm:h-[46vh] aspect-[5/4]"
+  },
+  {
+    "id": "lb-001",
+    "index": "11",
     "label": "Sculpted Bouclé Parlour",
     "detail": "Living & Parlour",
     "imageSrc": "https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?auto=format&fit=crop&w=960&q=78",

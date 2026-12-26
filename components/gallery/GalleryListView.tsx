@@ -81,8 +81,7 @@ export function GalleryListView({
             </h2>
           </div>
           <p className={`max-w-md text-xs leading-relaxed sm:text-right sm:text-sm ${mutedText}`}>
-            Choose any aesthetic to browse its horizontal collection rail or step straight
-            inside the full-scale 3D room.
+            Choose any aesthetic direction to step straight inside its full-scale 3D room.
           </p>
         </div>
 
@@ -176,17 +175,6 @@ export function GalleryListView({
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenCollection(t.id)}
-                      className={`inline-flex min-h-[38px] cursor-pointer items-center rounded-full border px-3.5 text-[11.5px] font-medium transition-colors ${
-                        nightMode
-                          ? "border-[#E8C98F]/30 text-[#FAF9F6] hover:border-[#E8C98F] hover:bg-[#3A1120]"
-                          : "border-[#2A0C16]/20 text-[#2A0C16] hover:border-[#4A0E1E] hover:bg-[#F3ECE2]"
-                      }`}
-                    >
-                      View collection
-                    </button>
                     <Link
                       href={`/visualise#theme=${t.id}`}
                       className={`inline-flex min-h-[38px] items-center rounded-full px-4 text-[11.5px] font-medium transition-colors ${

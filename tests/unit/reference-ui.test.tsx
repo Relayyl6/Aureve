@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { GalleryOfRoomsHero } from "@/components/gallery/GalleryOfRoomsHero";
+import { CollectionLineStage } from "@/components/gallery/CollectionLineStage";
 import { Coverflow } from "@/components/gallery/Coverflow";
 import { DesignLine } from "@/components/gallery/DesignLine";
 import { ViewToggle } from "@/components/ui/ViewToggle";
@@ -32,17 +33,9 @@ describe("Reference-derived UI patterns R1-R21 (TESTING.md §6, DESIGN.md §10)"
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByText(/SCROLL OR DRAG TO WALK ROUND/i)).toBeInTheDocument();
 
-    // Entering the collection opens horizontal-only CollectionLineStage
-    fireEvent.click(screen.getByRole("button", { name: /ENTER THE COLLECTION/i }));
-    await waitFor(
-      () => {
-        expect(screen.getByRole("button", { name: /ALL COLLECTIONS/i })).toBeInTheDocument();
-      },
-      { timeout: 6000 },
-    );
-    expect(screen.getByText(/SCROLL LEFT OR RIGHT/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /ALL COLLECTIONS/i }));
+    // Entering the collection links directly into the 3D Room Configurator (bypassing intermediate hanging-clip modal)
+    const enterLink = screen.getByRole("link", { name: /ENTER THE COLLECTION/i });
+    expect(enterLink).toHaveAttribute("href", expect.stringMatching(/^\/visualise#theme=/));
 
     const listBtn = screen.getByRole("button", { name: "List" });
     fireEvent.click(listBtn);
@@ -51,6 +44,25 @@ describe("Reference-derived UI patterns R1-R21 (TESTING.md §6, DESIGN.md §10)"
     expect(await screen.findByRole("list", {}, { timeout: 6000 })).toHaveTextContent(
       /Japandi \/ Wabi-Sabi/i,
     );
+  });
+
+  it("CollectionLineStage operates as an in-between studio Switch Space overlay", () => {
+    const onBack = vi.fn();
+    const onSelectSpace = vi.fn();
+    render(
+      <CollectionLineStage
+        mode="studio-switcher"
+        theme={PHASE_1_THEMES[0]!}
+        allThemes={PHASE_1_THEMES}
+        onBack={onBack}
+        onSelectSpace={onSelectSpace}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /RETURN TO ROOM/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Close room switcher/i })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Wall Art Gallery/i })).toHaveAttribute("href", "/gallery");
+    fireEvent.click(screen.getByRole("button", { name: /RETURN TO ROOM/i }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("ViewToggle toggles aria-pressed cleanly", () => {
