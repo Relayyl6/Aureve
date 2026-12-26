@@ -15,7 +15,12 @@ import {
   type SceneDocument,
   type SceneObject,
 } from "./schema";
-import { runSpatialFitCheck, snapPositionToRoomBounds, type SpatialWarning } from "./spatial";
+import {
+  runSpatialFitCheck,
+  snapPositionToRoomBounds,
+  snapWallObjectToPolygon,
+  type SpatialWarning,
+} from "./spatial";
 
 /**
  * Single validated Command Schema — used identically by UI buttons, drag gestures,
@@ -393,7 +398,7 @@ function findNonOverlappingFloorPosition(
   desiredPos: [number, number, number],
   doc: SceneDocument,
 ): [number, number, number] {
-  const base = snapPositionToRoomBounds(obj, desiredPos, doc.room.dimsM, true);
+  const base = snapPositionToRoomBounds(obj, desiredPos, doc.room.dimsM, true, doc.room.customPolygon);
   if (obj.anchor !== "floor" || FLOOR_OVERLAP_EXEMPT_CATEGORIES.has(obj.category)) {
     return base;
   }
@@ -427,6 +432,7 @@ function findNonOverlappingFloorPosition(
         [base[0] + ux * r, base[1], base[2] + uz * r],
         doc.room.dimsM,
         true,
+        doc.room.customPolygon,
       );
       if (!collidesWithFloorObjects(trial, obj, doc)) {
         const dSq = (trial[0] - base[0]) ** 2 + (trial[2] - base[2]) ** 2;
@@ -630,6 +636,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
           adjustedParamPos,
           next.room.dimsM,
           false,
+          next.room.customPolygon,
         );
         const dx = existing.transform.position[0] - prevReplacePos[0];
         const dz = existing.transform.position[2] - prevReplacePos[2];
@@ -704,6 +711,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         adjustedCatPos,
         next.room.dimsM,
         false,
+        next.room.customPolygon,
       );
       {
         const dx = existing.transform.position[0] - prevReplacePos[0];
@@ -755,7 +763,13 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
             ]
           : [...target.transform.position];
 
-      target.transform.position = snapPositionToRoomBounds(target, raw, next.room.dimsM, cmd.snap);
+      target.transform.position = snapPositionToRoomBounds(
+        target,
+        raw,
+        next.room.dimsM,
+        cmd.snap,
+        next.room.customPolygon,
+      );
       const dx = target.transform.position[0] - prevPos[0];
       const dy = target.transform.position[1] - prevPos[1];
       const dz = target.transform.position[2] - prevPos[2];
@@ -881,6 +895,7 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
         target.transform.position,
         next.room.dimsM,
         false,
+        next.room.customPolygon,
       );
 
       if (supportedIds.length > 0) {
@@ -1235,6 +1250,32 @@ export function executeCommand(doc: SceneDocument, rawCmd: SceneCommand): Comman
 
       for (const obj of Object.values(next.objects)) {
         const [ox, oy, oz] = obj.transform.position;
+        if (next.room.customPolygon && next.room.customPolygon.length >= 3) {
+          if (obj.anchor === "wall" || obj.anchor === "window") {
+            const snapped = snapWallObjectToPolygon(
+              obj,
+              [ox * ratioX, oy, oz * ratioZ],
+              next.room.customPolygon,
+              next.room.dimsM.heightM,
+            );
+            obj.transform.position = snapped.position;
+            obj.transform.rotationY = snapped.rotationY;
+            continue;
+          }
+          const scaledPos: [number, number, number] = [
+            ox * ratioX,
+            obj.anchor === "ceiling" ? next.room.dimsM.heightM : oy,
+            oz * ratioZ,
+          ];
+          obj.transform.position = snapPositionToRoomBounds(
+            obj,
+            scaledPos,
+            next.room.dimsM,
+            false,
+            next.room.customPolygon,
+          );
+          continue;
+        }
         if (obj.anchor === "wall" || obj.anchor === "window") {
           const wallInset = Math.min(0.32, Math.max(0.02, (obj.dimsM.d * obj.transform.scale[2]) / 2 + 0.015));
           const cos = Math.cos(obj.transform.rotationY);

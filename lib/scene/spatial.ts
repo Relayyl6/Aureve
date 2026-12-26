@@ -130,6 +130,248 @@ function getOpeningClearanceBox(
   };
 }
 
+type PolyPoint = { xM: number; zM: number };
+
+/**
+ * Standard ray-casting point-in-polygon check for any simple room footprint (convex or concave L/notched shapes).
+ */
+export function isPointInPolygon(x: number, z: number, poly: readonly PolyPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i]!.xM;
+    const zi = poly[i]!.zM;
+    const xj = poly[j]!.xM;
+    const zj = poly[j]!.zM;
+    const intersects = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function closestPointOnEdge(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): { x: number; z: number; dist: number; nx: number; nz: number } {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  const t = lenSq > 1e-10 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+  const cx = ax + dx * t;
+  const cz = az + dz * t;
+  const len = Math.sqrt(Math.max(1e-10, lenSq));
+  return {
+    x: cx,
+    z: cz,
+    dist: Math.hypot(px - cx, pz - cz),
+    nx: -dz / len,
+    nz: dx / len,
+  };
+}
+
+function polygonSignedArea(poly: readonly PolyPoint[]): number {
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    sum += a.xM * b.zM - b.xM * a.zM;
+  }
+  return sum;
+}
+
+function minDistanceToPolygonEdge(x: number, z: number, poly: readonly PolyPoint[]): number {
+  let minD = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const d = closestPointOnEdge(x, z, a.xM, a.zM, b.xM, b.zM).dist;
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
+
+function isFootprintInsidePolygon(
+  cx: number,
+  cz: number,
+  halfX: number,
+  halfZ: number,
+  poly: readonly PolyPoint[],
+  margin = 0.03,
+  tol = 0,
+): boolean {
+  const samplePts: ReadonlyArray<[number, number]> = [
+    [cx, cz],
+    [cx - halfX, cz - halfZ],
+    [cx + halfX, cz - halfZ],
+    [cx + halfX, cz + halfZ],
+    [cx - halfX, cz + halfZ],
+    [cx, cz - halfZ],
+    [cx, cz + halfZ],
+    [cx - halfX, cz],
+    [cx + halfX, cz],
+  ];
+  for (const [sx, sz] of samplePts) {
+    if (!isPointInPolygon(sx, sz, poly)) {
+      if (tol <= 0 || minDistanceToPolygonEdge(sx, sz, poly) > tol) {
+        return false;
+      }
+    } else if (margin > 0 && minDistanceToPolygonEdge(sx, sz, poly) < margin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getPolygonBounds(poly: readonly PolyPoint[]) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of poly) {
+    if (p.xM < minX) minX = p.xM;
+    if (p.xM > maxX) maxX = p.xM;
+    if (p.zM < minZ) minZ = p.zM;
+    if (p.zM > maxZ) maxZ = p.zM;
+  }
+  return { minX, maxX, minZ, maxZ };
+}
+
+/**
+ * Finds the closest valid (x, z) strictly inside a custom polygon room footprint such that the
+ * object's entire rotated footprint stays inside all walls (including concave L-shape / notched cutouts).
+ */
+export function clampFootprintInsidePolygon(
+  rawX: number,
+  rawZ: number,
+  halfX: number,
+  halfZ: number,
+  poly: readonly PolyPoint[],
+  margin = 0.03,
+): { x: number; z: number } {
+  if (poly.length < 3) return { x: rawX, z: rawZ };
+  if (isFootprintInsidePolygon(rawX, rawZ, halfX, halfZ, poly, margin)) {
+    return { x: rawX, z: rawZ };
+  }
+
+  const pb = getPolygonBounds(poly);
+  const signed = polygonSignedArea(poly);
+
+  let bestX = rawX;
+  let bestZ = rawZ;
+  let bestDistSq = Infinity;
+
+  // 1. Fast candidate check along inward normals of every wall edge
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const edge = closestPointOnEdge(rawX, rawZ, a.xM, a.zM, b.xM, b.zM);
+    const inX = signed >= 0 ? edge.nx : -edge.nx;
+    const inZ = signed >= 0 ? edge.nz : -edge.nz;
+    const push = Math.abs(inX) * halfX + Math.abs(inZ) * halfZ + margin + 0.01;
+    const cx = edge.x + inX * push;
+    const cz = edge.z + inZ * push;
+    if (isFootprintInsidePolygon(cx, cz, halfX, halfZ, poly, margin)) {
+      const dSq = (cx - rawX) ** 2 + (cz - rawZ) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestX = cx;
+        bestZ = cz;
+      }
+    }
+  }
+  if (Number.isFinite(bestDistSq)) {
+    return { x: bestX, z: bestZ };
+  }
+
+  // 2. Deterministic interior grid search (handles tight concave corners reliably)
+  const step = Math.max(0.18, Math.min(0.28, Math.min(pb.maxX - pb.minX, pb.maxZ - pb.minZ) / 18));
+  let deepestX = (pb.minX + pb.maxX) / 2;
+  let deepestZ = (pb.minZ + pb.maxZ) / 2;
+  let deepestClearance = -Infinity;
+
+  for (let gx = pb.minX + margin; gx <= pb.maxX - margin; gx += step) {
+    for (let gz = pb.minZ + margin; gz <= pb.maxZ - margin; gz += step) {
+      if (!isPointInPolygon(gx, gz, poly)) continue;
+      const clearance = minDistanceToPolygonEdge(gx, gz, poly);
+      if (clearance > deepestClearance) {
+        deepestClearance = clearance;
+        deepestX = gx;
+        deepestZ = gz;
+      }
+      if (isFootprintInsidePolygon(gx, gz, halfX, halfZ, poly, margin)) {
+        const dSq = (gx - rawX) ** 2 + (gz - rawZ) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestX = gx;
+          bestZ = gz;
+        }
+      }
+    }
+  }
+
+  if (Number.isFinite(bestDistSq)) {
+    return { x: bestX, z: bestZ };
+  }
+
+  // 3. Fallback for oversized objects: pole of inaccessibility (deepest interior point)
+  return { x: deepestX, z: deepestZ };
+}
+
+/**
+ * Snaps a wall-anchored object cleanly onto the nearest real edge of a custom polygon room
+ * so mirrors, paintings & shelves stay flush against drawn walls rather than floating in cutouts.
+ */
+export function snapWallObjectToPolygon(
+  obj: SceneObject,
+  rawPos: [number, number, number],
+  poly: readonly PolyPoint[],
+  roomHeightM: number,
+): { position: [number, number, number]; rotationY: number } {
+  const signed = polygonSignedArea(poly);
+  const halfSpan = (obj.dimsM.w * obj.transform.scale[0]) / 2 + 0.04;
+  const wallInset = Math.min(
+    0.32,
+    Math.max(0.02, (obj.dimsM.d * obj.transform.scale[2]) / 2 + 0.015),
+  );
+
+  let bestDist = Infinity;
+  let bestPos: [number, number, number] = [rawPos[0], rawPos[1], rawPos[2]];
+  let bestRotY = obj.transform.rotationY;
+
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const dx = b.xM - a.xM;
+    const dz = b.zM - a.zM;
+    const len = Math.hypot(dx, dz);
+    if (len < Math.max(0.35, obj.dimsM.w * obj.transform.scale[0] * 0.65)) continue;
+
+    const projT = ((rawPos[0] - a.xM) * dx + (rawPos[2] - a.zM) * dz) / (len * len);
+    const minT = Math.min(0.49, halfSpan / len);
+    const t = Math.max(minT, Math.min(1 - minT, projT));
+    const ex = a.xM + dx * t;
+    const ez = a.zM + dz * t;
+    const dist = Math.hypot(rawPos[0] - ex, rawPos[2] - ez);
+    if (dist < bestDist) {
+      bestDist = dist;
+      const nx = signed >= 0 ? -dz / len : dz / len;
+      const nz = signed >= 0 ? dx / len : -dx / len;
+      const y = Math.max(0.2, Math.min(roomHeightM - 0.25, rawPos[1]));
+      bestPos = [
+        Math.round((ex + nx * wallInset) * 1000) / 1000,
+        Math.round(y * 1000) / 1000,
+        Math.round((ez + nz * wallInset) * 1000) / 1000,
+      ];
+      bestRotY = Math.atan2(nx, nz);
+    }
+  }
+
+  return { position: bestPos, rotationY: bestRotY };
+}
+
 /**
  * Runs a non-blocking gentle architectural fit check across the entire SceneDocument.
  */
@@ -138,6 +380,9 @@ export function runSpatialFitCheck(doc: SceneDocument): SpatialWarning[] {
   const { widthM, depthM, heightM } = doc.room.dimsM;
   const halfW = widthM / 2;
   const halfD = depthM / 2;
+  const poly = doc.room.customPolygon && doc.room.customPolygon.length >= 3
+    ? doc.room.customPolygon
+    : undefined;
 
   const visibleObjects = Object.values(doc.objects).filter((o) => o.visible);
   const floorSolids = visibleObjects.filter(
@@ -154,7 +399,19 @@ export function runSpatialFitCheck(doc: SceneDocument): SpatialWarning[] {
       continue;
     }
     const box = getObjectWorldBox(obj);
+    const outOfPoly = poly
+      ? !isFootprintInsidePolygon(
+          obj.transform.position[0],
+          obj.transform.position[2],
+          (box.maxX - box.minX) / 2,
+          (box.maxZ - box.minZ) / 2,
+          poly,
+          0,
+          0.08,
+        )
+      : false;
     if (
+      outOfPoly ||
       box.minX < -halfW - 0.08 ||
       box.maxX > halfW + 0.08 ||
       box.minZ < -halfD - 0.08 ||
@@ -164,7 +421,9 @@ export function runSpatialFitCheck(doc: SceneDocument): SpatialWarning[] {
         code: "OUT_OF_BOUNDS",
         severity: "warning",
         objectIds: [obj.id],
-        message: `${obj.label} extends outside the room walls — try nudging it inward or reducing its width.`,
+        message: outOfPoly
+          ? `${obj.label} extends outside your drawn room walls — try nudging it inward or reducing its width.`
+          : `${obj.label} extends outside the room walls — try nudging it inward or reducing its width.`,
       });
     }
 
@@ -268,6 +527,7 @@ export function snapPositionToRoomBounds(
   rawPos: [number, number, number],
   roomDims: { widthM: number; depthM: number; heightM: number },
   snap = true,
+  customPolygon?: readonly PolyPoint[],
 ): [number, number, number] {
   const halfW = roomDims.widthM / 2;
   const halfD = roomDims.depthM / 2;
@@ -299,6 +559,13 @@ export function snapPositionToRoomBounds(
     else if (Math.abs(x - maxX) < SPATIAL_DEFAULTS.wallSnapThresholdM) x = maxX;
     if (Math.abs(z - minZ) < SPATIAL_DEFAULTS.wallSnapThresholdM) z = minZ;
     else if (Math.abs(z - maxZ) < SPATIAL_DEFAULTS.wallSnapThresholdM) z = maxZ;
+  }
+
+  // Enforce exact drawn polygon wall boundaries (concave L-shape / notched rooms)
+  if (customPolygon && customPolygon.length >= 3) {
+    const clamped = clampFootprintInsidePolygon(x, z, halfX, halfZ, customPolygon, 0.03);
+    x = clamped.x;
+    z = clamped.z;
   }
 
   if (obj.anchor === "floor") {

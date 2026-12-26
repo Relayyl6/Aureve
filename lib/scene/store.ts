@@ -460,7 +460,13 @@ export function createSceneStore(options?: {
       const target = s.doc.objects[objectId];
       if (!target) return;
       const snapped = snap
-        ? snapPositionToRoomBounds(target, position, s.doc.room.dimsM, true)
+        ? snapPositionToRoomBounds(
+            target,
+            position,
+            s.doc.room.dimsM,
+            true,
+            s.doc.room.customPolygon,
+          )
         : position;
       const nextDoc: SceneDocument = {
         ...s.doc,
