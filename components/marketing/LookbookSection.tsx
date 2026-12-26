@@ -190,9 +190,17 @@ export function LookbookSection() {
       headerBottomOffsetRef.current = rect && secRect ? rect.bottom - secRect.top : null;
     };
     measureHeader();
+    const ro =
+      typeof ResizeObserver !== "undefined" && headerRef.current
+        ? new ResizeObserver(measureHeader)
+        : null;
+    if (ro && headerRef.current) ro.observe(headerRef.current);
     window.addEventListener("resize", measureHeader);
     void document.fonts?.ready?.then(measureHeader);
-    return () => window.removeEventListener("resize", measureHeader);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measureHeader);
+    };
   }, []);
 
   useEffect(() => {
@@ -313,13 +321,18 @@ export function LookbookSection() {
       headerRightRef.current ?? vw * (isMobile ? 0.56 : 0.44);
     const fadeStart = headerRight + (isMobile ? 44 : 110);
     const fadeEnd = headerRight - (isMobile ? 24 : 36);
-    // On mobile, match the exact clearance just below "The / Lookbook" (+14px) so shortened tiles sit cleanly beneath the title with no awkward blank gap.
+    // Measure exact clearance below the full Lookbook header (eyebrow + title + subtitle) on BOTH mobile & desktop so shortened tiles never touch the subtitle.
     const trackH = track.clientHeight || window.innerHeight || 760;
-    const mobileClearance =
-      headerBottomOffsetRef.current !== null ? headerBottomOffsetRef.current + 14 : 172;
-    const shrinkRatio = isMobile
-      ? Math.max(0.14, Math.min(0.24, (mobileClearance - 12) / Math.max(360, trackH)))
-      : 0.16;
+    const desiredClearance =
+      headerBottomOffsetRef.current !== null
+        ? headerBottomOffsetRef.current + (isMobile ? 16 : 22)
+        : isMobile
+          ? 200
+          : 224;
+    const shrinkRatio = Math.max(
+      0.18,
+      Math.min(0.36, (desiredClearance - (isMobile ? 12 : 16)) / Math.max(360, trackH)),
+    );
 
     const children = track.children;
     let logicalX = padLeft;
